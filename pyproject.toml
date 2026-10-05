@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ur5e-vision-teleop"
+version = "0.1.0"
+description = "Two-hand visual teleoperation for UR5e"
+readme = "README.md"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "numpy>=1.26,<3",
+    "PyYAML>=6,<7",
+]
+
+# Candidate ranges, not yet verified runtime combinations.
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
+perception = [
+    "mediapipe>=0.10.21,<1",
+    "pyrealsense2>=2.55,<3",
+    "opencv-contrib-python>=4.10,<5",
+]
+simulation = ["mujoco>=3,<4"]
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["vision_teleop*"]
+namespaces = false
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,8 +1,8 @@
 # UR5e 双手视觉遥操作从零开发手册
 
-版本：0.2　日期：2026-10-04　状态：待逐步实现和验证的独立新项目设计
+版本：0.4　日期：2026-10-05　状态：core + dev 安装检查通过，P1 package 骨架待建立
 
-本手册用于手动建立一个全新的 GitHub 仓库，并从零实现 D435i、UR5e 与 Hand-E 的双手视觉遥操作。读者不需要理解或复用任何其他本地项目。所有目录、类、方法、配置和测试均是新项目的设计，不表示它们已经存在。本次只编写手册，不创建仓库、不安装依赖、不生成应用代码。
+本手册用于手动建立一个全新的 GitHub 仓库，并从零实现 D435i、UR5e 与 Hand-E 的双手视觉遥操作。读者不需要理解或复用任何其他本地项目。目录、类、方法和测试是逐步实现的设计；当前实际文件与验收状态以第 21 节为准。当前已创建环境配置并完成 core + dev 依赖安装检查；尚未生成应用代码或验证遥操作功能。
 
 当前目标是稳定的纯遥操作。正式数据集采集、LeRobot、策略训练和自动执行属于后续阶段。当前保留轻量工程日志，用于定位误识别、抖动、延迟和控制失败。
 
@@ -14,7 +14,7 @@
 
 本文中有三类内容：已经由用户确认的产品规则、为新项目提出的工程设计、必须通过实验确定的参数。产品规则不能在代码里擅自改变；设计可通过记录决定调整；参数不能未经验证当作真机安全值。
 
-当前主文档保存在本地 `vision_teleop_development_handbook.md`。新仓库手动创建后，将本文复制到 `docs/development_handbook.md`，并以该仓库文件作为唯一持续更新版本；记录实际仓库和路径，不同时维护两个不同版本。仓库尚未创建时，继续更新当前本地文件。
+唯一持续维护主文档为 `/home/xiaopeng/workspace/ur5e-vision-teleop/docs/development_handbook.md`，已由用户复制入新仓库。独立初稿不再更新，也不要再次复制覆盖本文件。项目 remote 为 `git@github.com:rockwxp/ur5e-vision-teleop.git`。
 
 本文的终端块是给操作者逐步执行的环境命令，不是已执行记录。包含占位符的命令须先替换；依赖某个未来文件或方法的步骤会明确前置条件，不能提前运行。
 
@@ -93,13 +93,13 @@
 
 ### 3.2 安装与准备
 
-建议第一台开发电脑采用 Ubuntu x86_64；具体系统版本在首次环境验证时记录，不把建议平台写成已经检测的事实。安装 Git 后执行 `git --version`。Conda 可采用 [Miniforge 官方安装器](https://github.com/conda-forge/miniforge)，选择匹配架构的发行文件，初始化 bash 并重新打开终端，用 `conda --version` 验证。uv 使用 [官方独立安装方式](https://docs.astral.sh/uv/getting-started/installation/)，执行 `uv --version` 验证。
+当前已检测开发电脑为 Ubuntu 24.04.5 LTS、x86_64，详见 `docs/verification/P1_environment.md`。安装 Git 后执行 `git --version`。Conda 可采用 [Miniforge 官方安装器](https://github.com/conda-forge/miniforge)，选择匹配架构的发行文件，初始化 bash 并重新打开终端，用 `conda --version` 验证。uv 使用 [官方独立安装方式](https://docs.astral.sh/uv/getting-started/installation/)，执行 `uv --version` 验证。
 
 uv 建议作为独立工具安装，不放入之后会被依赖同步清理的应用环境。不要向系统 Python 或 Conda base 安装项目运行包。Git 作者身份与 GitHub 认证不同：前者决定提交署名，后者决定远程访问权限。凭据不进入项目文件。
 
 ### 3.3 新建仓库与 clone
 
-在 GitHub 手动创建新仓库，候选名称为 `ur5e-vision-teleop`。该名称只是本文建议，不表示仓库已经存在。初期可设为 private；公开和许可证按项目归属决定。选择初始化 README，然后 clone 这个新仓库，避免同时在本地创建第二套初始历史。[GitHub 创建仓库说明](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-new-repository)
+在 GitHub 手动创建新仓库，候选名称为 `ur5e-vision-teleop`。截至 2026-10-05，用户已创建此仓库并 clone；本节创建步骤保留供复现，不需重复执行。初期可设为 private；公开和许可证按项目归属决定。选择初始化 README，然后 clone 这个新仓库，避免同时在本地创建第二套初始历史。[GitHub 创建仓库说明](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-new-repository)
 
 下面的 `YOUR_ACCOUNT` 必须替换为实际账户；仓库名也应与实际创建结果一致。
 
@@ -132,7 +132,7 @@ git commit -m "docs: establish vision teleoperation design"
 git push
 ```
 
-执行 `git add` 前必须已经手动创建 `.gitignore`。复制命令的源路径适用于当前电脑，其他电脑先传输手册并替换路径。本次未执行这些仓库操作。
+执行 `git add` 前必须已经手动创建 `.gitignore`。复制命令的源路径适用于当前电脑，其他电脑先传输手册并替换路径。用户已完成新仓库与手册复制；不要再次从独立初稿覆盖主文档。当前阶段按第 4 节与环境验收记录继续。
 
 后续每一阶段建立独立功能分支，先修改契约和验收条件，再实现。PR 说明触发条件、前后行为、验证结果和 R 编号。提交具体文件，不把录制数据或环境目录整体加入。
 
@@ -142,11 +142,11 @@ git push
 
 采用 Conda 管理运行解释器、uv pip 管理 Python package。运行时只有一个 Conda 环境，不再建立项目 `.venv`，不使用 `uv run` 或 `uv sync` 的 project 模式。使用 uv 时显式指定活动 Conda 的解释器。
 
-初始候选 Python 为 3.11。这是从零项目的建议，尚未验证完整依赖组合。MediaPipe Python 支持说明是选型依据之一，实际还要检查各 package 的 wheel 和 SDK 版本。[MediaPipe Python setup](https://developers.google.com/edge/mediapipe/solutions/setup_python)
+当前解释器已确认 Python 3.11.16，Conda 环境名为 `ur5e-vision-teleop`，uv 为 0.11.21。core + dev 的安装、导入与工具启动已通过；perception、simulation 和 hardware 组合尚未安装验证。MediaPipe Python 支持说明是选型依据之一，实际还要检查各 package 的 wheel 和 SDK 版本。[MediaPipe Python setup](https://developers.google.com/edge/mediapipe/solutions/setup_python)
 
 ```bash
-conda create -n vision-teleop python=3.11 pip
-conda activate vision-teleop
+conda create -n ur5e-vision-teleop python=3.11 pip
+conda activate ur5e-vision-teleop
 python --version
 which python
 uv --version
@@ -154,50 +154,46 @@ uv --version
 
 验收：Python 是所选 3.11 环境的解释器；后续安装和启动必须使用它。终端同时出现其他 venv 时先退出，避免解释器与包路径不一致。
 
+已存在此环境，不要重新执行 `conda create`；上面的命令仅供初次复现。当前实操见 `docs/verification/P1_environment.md`。
+
 ### 4.2 环境文件各自负责什么
 
 | 文件 | 唯一职责 | 何时手动创建 |
 |---|---|---|
 | environment.yml | Conda 环境名称、channel、Python 与基础工具 | 环境阶段 |
-| pyproject.toml | 项目元数据、package 构建、直接依赖与 extras | 首个 package 阶段 |
+| pyproject.toml | 项目元数据、package 构建、直接依赖与 extras | 当前已创建；源码随后建立 |
 | requirements/teleop-linux-py311.lock.txt | 解析后的精确 Python 依赖组合 | 声明依赖并验证后 |
 | dependencies/models.json | 模型来源、版本、hash 和许可 | 模型阶段 |
 
 `environment.yml` 不再列出第二份 Python 应用依赖；`pyproject.toml` 是直接依赖来源，lock 是解析结果。当前选择 uv pip，不同时建立 `uv.lock`。Conda 层精确 build 锁可以在平台验证后补充，但不能与 Python lock 互相宣称管理同一批包。
 
-### 4.3 先建立 package 再安装项目
+### 4.3 当前步骤：先安装 core 与 dev 依赖
 
-手动创建 `pyproject.toml` 时，需要项目名、Python 版本要求、构建 backend、`src/` package discovery 和依赖组。本文不提供配置实现。命名建议：发行包 `ur5e-vision-teleop`，Python import package `vision_teleop`，避免名称遮蔽标准库。
-
-依赖组设计为 core、perception、simulation、dev，真机阶段再增加 hardware。core 用项目默认 dependencies，其余用 optional extras。建立 package 结构并完成 metadata 后，才运行：
+`environment.yml`、`pyproject.toml` 和 `.gitignore` 已创建；`requirements/README.md` 说明锁范围。发行包名为 `ur5e-vision-teleop`，未来 import package 为 `vision_teleop`。当前没有 `src/vision_teleop/`，因此只安装依赖，不安装本项目。
 
 ```bash
-uv pip install --python "$(which python)" -e '.[dev,perception,simulation]'
+conda activate ur5e-vision-teleop
+uv pip compile pyproject.toml --extra dev --python "$(which python)" -o requirements/teleop-linux-py311.lock.txt
+uv pip install --python "$(which python)" -r requirements/teleop-linux-py311.lock.txt
 uv pip check --python "$(which python)"
+python -c 'import numpy, yaml; print(numpy.__version__, yaml.__version__)'
+ruff --version
+pytest --version
 ```
 
-这些 extras 在你手动声明以前并不存在。不要在一个空仓库直接运行后声称环境已经建立。
+任何一步报错先停在该步骤定位。当前 profile 为 core + dev，尚不安装 perception、simulation、hardware 或 LeRobot。精确 lock 已由用户实际执行 compile 生成，core + dev 的安装、导入和工具启动通过，结果已回填 `docs/verification/P1_environment.md`。本轮锁定 numpy 2.4.6、PyYAML 6.0.3、pytest 9.1.1、ruff 0.16.10 及四个传递依赖。当前无需重复 compile；增加依赖时再更新锁。
 
-### 4.4 锁定与恢复
+### 4.4 后续扩展、锁定与恢复
 
-建立 requirements 目录、声明完整依赖后，使用本平台解释器解析：
+当前声明 core（numpy、PyYAML）、dev（pytest、ruff）、perception（MediaPipe、RealSense、OpenCV contrib）、simulation（MuJoCo）。所有版本范围是待验证候选，精确版本以解析并验证的 lock 为准。只安装一个提供 `cv2` 的 OpenCV 分发；选择 contrib 以配合 MediaPipe 的依赖，后续仍需核对实际解析结果。
 
-```bash
-mkdir -p requirements
-uv pip compile pyproject.toml --extra dev --extra perception --extra simulation --python "$(which python)" -o requirements/teleop-linux-py311.lock.txt
-```
+创建最小 `src/vision_teleop/` 后，再执行 `uv pip install --python "$(which python)" --no-deps -e .` 并验证 import/package discovery。当前不要提前执行。构建 backend 在隔离构建环境中安装，运行 lock 不冻结构建依赖。
 
-第一次解析出版本后，执行新环境安装、依赖检查和最小功能验证，再将 lock 提交。解析成功不等于运行兼容。恢复环境时，先激活项目 Conda 环境，再按锁同步和安装本地项目：
+感知阶段在 compile 命令加入 `--extra perception`；仿真阶段再加入 `--extra simulation`，同时更新锁的 profile 说明。新增依赖重新解析、检查 diff、安装并通过该阶段最小功能检查。模型资产不随 pip 自动获得，留到模型阶段建立清单。解析成功不等于运行兼容。
 
-```bash
-uv pip sync --python "$(which python)" requirements/teleop-linux-py311.lock.txt
-uv pip install --python "$(which python)" --no-deps -e .
-uv pip check --python "$(which python)"
-```
+恢复时先建立干净 Conda 环境，再按所需 profile 的锁安装。如果使用 `uv pip sync --python "$(which python)" requirements/teleop-linux-py311.lock.txt`，先确认它覆盖当前所有需要的依赖；sync 会移除锁外的包，可能包括 pip 和本地 editable package。本项目源码存在时，在同步后单独 editable 安装。使用独立 uv 工具继续检查，不使用创建第二环境的 `uv sync` / `uv run`。
 
-同步可能移除不在锁中的包，包括 pip；后续检查继续使用独立 uv 工具。本地 editable package 在同步后单独安装。uv 能定向安装到指定解释器，见 [环境文档](https://docs.astral.sh/uv/pip/environments/)；compile 和 sync 含义见 [锁定文档](https://docs.astral.sh/uv/pip/compile/)。
-
-每次升级重新解析、检查 diff、验证并提交。记录 Python、OS、uv 版本和解析日期。不同平台或 Python 小版本分别建立锁，不能未经验证共用。
+记录 OS、Python、uv、profile 与解析日期。相同平台的更新也要验证，不承诺此锁在其他平台可直接运行。参见 [uv 环境文档](https://docs.astral.sh/uv/pip/environments/) 与 [依赖锁定文档](https://docs.astral.sh/uv/pip/compile/)。
 
 ## 5 Package 模型与框架清单
 
@@ -210,10 +206,10 @@ uv pip check --python "$(which python)"
 | numpy | 向量、矩阵与数组 | 坐标约定、特征与映射策略 | core |
 | mediapipe | Hand Landmarker 关键点 | 双手角色、手型、质量与输出封装 | perception |
 | pyrealsense2 | 相机 SDK、对齐、反投影 | 相机生命周期与时间契约 | perception |
-| 一个相容的 OpenCV 分发 | 图像转换和 HUD | 状态显示与交互 | perception |
+| opencv-contrib-python（单一分发） | 图像转换和 HUD | 状态显示与交互 | perception |
 | mujoco | 物理仿真、模型加载、雅可比 | TCP、IK、场景与后端 | simulation |
 | scipy | 旋转转换与数学工具 | 控制语义和旋转顺序 | core，若选用 |
-| PyYAML | YAML 配置解析 | schema 验证、单位、范围与版本 | core，若配置选 YAML |
+| PyYAML | YAML 配置解析 | schema 验证、单位、范围与版本 | core，已选择 YAML |
 | pytest | 自动测试执行 | 真实行为测试与 fixtures | dev |
 | ruff | 静态与格式检查 | review 和架构判断 | dev |
 | ur_rtde | UR 控制与状态接收 | 真机生命周期、目标和停止适配 | hardware |
@@ -716,9 +712,9 @@ HUD 显示左右角色、候选/稳定手型、TRANSLATE/ROTATE/HOLD、全局及
 
 | 阶段 | 当前状态 | 证据 |
 |---|---|---|
-| 手册 | 已建立独立从零设计 | 本文 |
-| P0 新仓库 | 待用户手动建立 | 尚无 |
-| P1 环境与 package | 待开始 | 尚无 |
+| 手册 | v0.4，仓库文件为唯一维护版本 | 本文 |
+| P0 新仓库 | 仓库与 remote 已建立，手册已复制 | Git 只读检查；当前配置变更尚未提交 |
+| P1 环境与 package | core + dev 解析、安装、检查通过；最小 package 与导入验收待完成 | `docs/verification/P1_environment.md` |
 | P2 至 P9 感知与仿真 | 待开始 | 尚无 |
 | P10 至 P11 真机 | 待开始 | 尚无 |
 | 数采训练 | 后续范围 | 不在当前开发任务 |
@@ -727,6 +723,8 @@ HUD 显示左右角色、候选/稳定手型、TRANSLATE/ROTATE/HOLD、全局及
 |---|---|---|
 | 0.1 | 2026-10-04 | 从零项目、明确数据流与逐步验收的首版手册；不依赖任何其他本地仓库 |
 | 0.2 | 2026-10-04 | 明确当前稳定纯遥操作目标、单仓库分阶段扩展、独立运行环境、LeRobot 可选接入及未来契约边界 |
+| 0.3 | 2026-10-05 | 登记实际新仓库、Python/uv/OS，创建环境配置，明确 core + dev 的解析安装步骤；尚无应用代码 |
+| 0.4 | 2026-10-05 | 回填用户实际解析、安装、依赖检查、库导入与工具版本；基础依赖通过，P1 package 骨架仍待完成 |
 
 ## 22 参考资料与适用范围
 

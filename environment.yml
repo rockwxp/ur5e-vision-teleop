@@ -1,0 +1,7 @@
+# Conda owns the interpreter; uv pip owns application dependencies.
+name: ur5e-vision-teleop
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - pip
