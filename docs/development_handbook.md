@@ -1,8 +1,8 @@
 # UR5e 双手视觉遥操作从零开发手册
 
-版本：0.4　日期：2026-10-05　状态：core + dev 安装检查通过，P1 package 骨架待建立
+版本：0.6　日期：2026-10-05　状态：P1 基础环境与空 package 安装/导入通过，待提交后进入 P2
 
-本手册用于手动建立一个全新的 GitHub 仓库，并从零实现 D435i、UR5e 与 Hand-E 的双手视觉遥操作。读者不需要理解或复用任何其他本地项目。目录、类、方法和测试是逐步实现的设计；当前实际文件与验收状态以第 21 节为准。当前已创建环境配置并完成 core + dev 依赖安装检查；尚未生成应用代码或验证遥操作功能。
+本手册用于手动建立一个全新的 GitHub 仓库，并从零实现 D435i、UR5e 与 Hand-E 的双手视觉遥操作。读者不需要理解或复用任何其他本地项目。目录、类、方法和测试是逐步实现的设计；当前实际文件与验收状态以第 21 节为准。当前已创建环境配置并完成 core + dev 依赖安装检查；已建立空 Python package，尚未实现业务代码或验证遥操作功能。
 
 当前目标是稳定的纯遥操作。正式数据集采集、LeRobot、策略训练和自动执行属于后续阶段。当前保留轻量工程日志，用于定位误识别、抖动、延迟和控制失败。
 
@@ -169,7 +169,7 @@ uv --version
 
 ### 4.3 当前步骤：先安装 core 与 dev 依赖
 
-`environment.yml`、`pyproject.toml` 和 `.gitignore` 已创建；`requirements/README.md` 说明锁范围。发行包名为 `ur5e-vision-teleop`，未来 import package 为 `vision_teleop`。当前没有 `src/vision_teleop/`，因此只安装依赖，不安装本项目。
+`environment.yml`、`pyproject.toml` 和 `.gitignore` 已创建；`requirements/README.md` 说明锁范围。发行包名为 `ur5e-vision-teleop`，未来 import package 为 `vision_teleop`。初次依赖安装时尚无源码；现已建立 `src/vision_teleop/__init__.py` 并完成项目 editable 安装，详见环境验收记录。
 
 ```bash
 conda activate ur5e-vision-teleop
@@ -187,7 +187,7 @@ pytest --version
 
 当前声明 core（numpy、PyYAML）、dev（pytest、ruff）、perception（MediaPipe、RealSense、OpenCV contrib）、simulation（MuJoCo）。所有版本范围是待验证候选，精确版本以解析并验证的 lock 为准。只安装一个提供 `cv2` 的 OpenCV 分发；选择 contrib 以配合 MediaPipe 的依赖，后续仍需核对实际解析结果。
 
-创建最小 `src/vision_teleop/` 后，再执行 `uv pip install --python "$(which python)" --no-deps -e .` 并验证 import/package discovery。当前不要提前执行。构建 backend 在隔离构建环境中安装，运行 lock 不冻结构建依赖。
+当前进入最小 package 步骤，详细命令和仓库外导入验收见 `docs/verification/P1_environment.md` 第五步。手动创建空 `src/vision_teleop/__init__.py` 后，再执行 `uv pip install --python "$(which python)" --no-deps -e .` 并验证 import/package discovery。只有该初始化文件创建后才执行。构建 backend 在隔离构建环境中安装，运行 lock 不冻结构建依赖。
 
 感知阶段在 compile 命令加入 `--extra perception`；仿真阶段再加入 `--extra simulation`，同时更新锁的 profile 说明。新增依赖重新解析、检查 diff、安装并通过该阶段最小功能检查。模型资产不随 pip 自动获得，留到模型阶段建立清单。解析成功不等于运行兼容。
 
@@ -712,9 +712,9 @@ HUD 显示左右角色、候选/稳定手型、TRANSLATE/ROTATE/HOLD、全局及
 
 | 阶段 | 当前状态 | 证据 |
 |---|---|---|
-| 手册 | v0.4，仓库文件为唯一维护版本 | 本文 |
-| P0 新仓库 | 仓库与 remote 已建立，手册已复制 | Git 只读检查；当前配置变更尚未提交 |
-| P1 环境与 package | core + dev 解析、安装、检查通过；最小 package 与导入验收待完成 | `docs/verification/P1_environment.md` |
+| 手册 | v0.6，仓库文件为唯一维护版本 | 本文 |
+| P0 新仓库 | 仓库与 remote 已建立，手册已复制 | 环境提交 `6d76b41`；本轮新增指南待提交 |
+| P1 环境与 package | core + dev 检查通过；空 package 已建立但误装到 base，项目环境安装与导入待恢复验收 | `docs/verification/P1_environment.md` |
 | P2 至 P9 感知与仿真 | 待开始 | 尚无 |
 | P10 至 P11 真机 | 待开始 | 尚无 |
 | 数采训练 | 后续范围 | 不在当前开发任务 |
@@ -725,6 +725,9 @@ HUD 显示左右角色、候选/稳定手型、TRANSLATE/ROTATE/HOLD、全局及
 | 0.2 | 2026-10-04 | 明确当前稳定纯遥操作目标、单仓库分阶段扩展、独立运行环境、LeRobot 可选接入及未来契约边界 |
 | 0.3 | 2026-10-05 | 登记实际新仓库、Python/uv/OS，创建环境配置，明确 core + dev 的解析安装步骤；尚无应用代码 |
 | 0.4 | 2026-10-05 | 回填用户实际解析、安装、依赖检查、库导入与工具版本；基础依赖通过，P1 package 骨架仍待完成 |
+| 0.5 | 2026-10-05 | 确认环境配置提交；新增手动建立最小 package、editable 安装与仓库外导入的步骤，执行结果待回填 |
+| 0.6 | 2026-10-05 | 记录空 package 误装到 base 的原因与恢复命令；保留 Python 3.11 约束，使用明确解释器路径重新验收 |
+| 0.6 | 2026-10-05 | 修复 base 误装，正确 Python 3.11 环境 editable 安装与仓库外导入通过；P1 验收完成 |
 
 ## 22 参考资料与适用范围
 
