@@ -22,6 +22,7 @@ dist/
 # Downloaded assets and generated data; manifests and locks remain tracked
 third_party/
 assets/perception/
+/models/hand_landmarker.task
 outputs/
 recordings/
 datasets/

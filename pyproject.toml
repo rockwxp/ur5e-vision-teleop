@@ -16,10 +16,12 @@ dependencies = [
 # Candidate ranges, not yet verified runtime combinations.
 [project.optional-dependencies]
 dev = ["pytest>=8,<10", "ruff>=0.9,<1"]
-perception = [
-    "mediapipe>=0.10.21,<1",
+camera = [
     "pyrealsense2>=2.55,<3",
     "opencv-contrib-python>=4.10,<5",
+]
+perception = [
+    "mediapipe>=0.10.21,<1",
 ]
 simulation = ["mujoco>=3,<4"]
 
