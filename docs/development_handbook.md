@@ -1,6 +1,6 @@
 # UR5e Visual Teleoperation: Development Handbook
 
-Updated: 2026-10-09
+Updated: 2026-10-13
 
 ## 1. Purpose and work agreement
 
@@ -13,9 +13,11 @@ Camera input provides hand measurements.
 The operator selects the motion mode and controls movement.
 Data collection, training, and policy deployment are later stages.
 
-The project contains only an empty Python package at this stage.
-Camera checks used temporary commands.
-No camera module, hand detector, control module, or test suite exists.
+The project provides right-hand XYZ control of a simulated UR5e.
+The user confirmed camera input, hand tracking, and simulated movement.
+Right-hand orientation control and gripper control are not implemented.
+No physical robot is connected.
+No permanent automated test suite exists.
 
 ### Work procedure
 
@@ -64,6 +66,10 @@ Roll, pitch, and yaw describe orientation; they are not arm joint angles.
 
 ### Required stop and hold behavior
 
+This table states the full design requirements.
+It does not state that all requirements are implemented.
+The current implementation is described in Sections 4 and 6.
+
 | Condition | Required behavior |
 |---|---|
 | Mode change | Stop, confirm the stop, and set a new anchor |
@@ -86,9 +92,9 @@ Repository: `git@github.com:rockwxp/ur5e-vision-teleop.git`
 
 Local path: `/home/xiaopeng/workspace/ur5e-vision-teleop`
 
-The last confirmed package commit is `7794479`.
-The user confirmed its push to GitHub.
-The camera dependency changes are not yet committed.
+Commit `8d6743d` contains the camera and hand perception modules.
+That commit was pushed to GitHub.
+This revision adds simulated XYZ teleoperation and its current evidence.
 
 ```text
 ur5e-vision-teleop/
@@ -103,6 +109,17 @@ ur5e-vision-teleop/
   src/
     vision_teleop/
       __init__.py
+      camera.py
+      hands.py
+      simulation.py
+      teleop.py
+  models/                         # Local downloaded files
+    hand_landmarker.task
+    universal_robots_ur5e/
+      scene.xml
+      ur5e.xml
+      assets/
+      LICENSE
 ```
 
 This tree shows maintained files, not Git internals or generated files.
@@ -173,12 +190,15 @@ The correct environment then passed the dependency and package import checks.
 |---|---|---|
 | Core | numpy, PyYAML | Arrays and later YAML configuration |
 | dev | pytest, ruff | Automated tests and code checks |
-| camera | pyrealsense2 | RealSense device access |
-| perception | mediapipe, opencv-contrib-python | Later hand detection and image display |
-| simulation | mujoco | Later physical simulation |
+| camera | pyrealsense2, opencv-contrib-python | RealSense access and image display |
+| perception | mediapipe | Hand detection and landmarks |
+| simulation | mujoco | Simulated robot movement |
 
-The current lock includes core, dev, and camera.
-MediaPipe, OpenCV, and MuJoCo remain unverified for this project.
+The current lock includes core, dev, camera, perception, and simulation.
+Confirmed versions include MuJoCo 3.15.0 and MediaPipe 0.10.35.
+OpenCV is supplied by opencv-contrib-python 4.14.0.94.
+RealSense access uses pyrealsense2 2.58.4.10922.
+The user confirmed imports, dependency compatibility, camera preview, and the simulation window.
 Only one OpenCV distribution can provide `cv2` in the selected environment.
 Hardware control packages remain undecided.
 LeRobot, PyTorch, and CUDA are not current requirements.
@@ -189,7 +209,7 @@ LeRobot, PyTorch, and CUDA are not current requirements.
 2. Resolve the required groups with the project interpreter.
 
    ```bash
-   uv pip compile pyproject.toml --extra dev --extra camera --python /home/xiaopeng/miniforge3/envs/ur5e-vision-teleop/bin/python -o requirements/teleop-linux-py311.lock.txt
+   uv pip compile pyproject.toml --extra dev --extra camera --extra perception --extra simulation --python /home/xiaopeng/miniforge3/envs/ur5e-vision-teleop/bin/python --constraint requirements/teleop-linux-py311.lock.txt -o requirements/teleop-linux-py311.lock.txt
    ```
 
 3. Review the lock changes.
@@ -225,7 +245,96 @@ Neither check proves camera or robot behavior.
 
 ## 4. Planned system and data flow
 
-The following architecture is a design, not existing code.
+The first subsection describes the current implementation.
+The later layer tables describe the full design and future interfaces.
+
+### Current implementation
+
+```text
+Camera thread: RealSense RGB-D -> aligned depth -> HandTracker -> latest result queue
+Main thread: latest hand result -> right-hand position target -> joint solve
+             -> step_simulation -> MuJoCo state and both windows
+```
+
+The queue holds one result.
+A new result replaces an unread old result.
+The camera thread does not open windows or write robot state.
+The main thread alone writes simulated arm targets.
+The program does not send commands to a physical robot.
+
+| Function or class | Input | Output or effect |
+|---|---|---|
+| camera.read_frame | Camera pipeline, alignment, depth scale | Owned RGB and depth arrays, metric depth, intrinsics, receive time |
+| camera.pixel_to_point | Metric depth, intrinsics, pixel, optional window radius | Camera XYZ in meters, or None |
+| HandTracker.process_frame | One camera frame dictionary | Marked RGB image; saves latest hands and receive time |
+| hands.classify_hand_shape | 21 hand world landmarks | OPEN, FIST, or UNKNOWN; thumb excluded |
+| simulation.load_robot | Local scene path defined in the module | Model and state at home |
+| simulation.get_end_effector_pose | Model and state | Independent world position and 3x3 orientation matrix |
+| simulation.solve_joint_positions | Model, current state, target XYZ and orientation matrix | Six absolute joint angles in radians; raises on failure |
+| simulation.step_simulation | Model, state, six target angles | Updates control targets and advances one simulation step |
+| teleop.read_hand_frames | Queue and stop event | Publishes latest hands, receive time, and marked image; closes devices |
+| teleop.RightHandPositionControl.update | Hands, receive time, actual end-effector position | Target XYZ or None; stores or clears anchors |
+| teleop.run_teleoperation | Model, state, latest result queue | Solves new targets, holds on invalid input, and updates windows |
+| teleop.main | No arguments | Starts camera thread and simulation; requests cleanup on exit |
+
+Right-hand OPEN enables XYZ following automatically.
+Right-hand FIST currently stops following; it does not control orientation yet.
+UNKNOWN, missing depth, ambiguous right-hand identity, or stale data clears the anchor.
+On entry to hold, the current joint positions replace the old control target.
+This requests hold; it does not guarantee an immediate physical stop.
+A new valid OPEN sets new anchors from actual robot feedback.
+Explicit enable and confirmed-stop transitions remain future work.
+Left-hand input has no control effect yet.
+
+The current position mapping is:
+
+```text
+hand displacement = current hand position - anchored hand position
+robot displacement = movement_scale * [hand_dx, hand_dz, -hand_dy]
+target position = anchored robot position + robot displacement
+```
+
+| Parameter | Current value | Meaning |
+|---|---|---|
+| movement_scale | 5 | Hand movement of 1 cm requests robot movement of 5 cm |
+| maximum_displacement_meters | 0.3 | Maximum target distance from the current anchor |
+| maximum_data_age_nanoseconds | 200000000 | Maximum host receive age: 0.2 seconds |
+| joint_target_speed_radians_per_second | 0.9 | Maximum control target change per simulated second |
+| Straight finger threshold | 130 degrees | Both measured joints of every long finger must meet this threshold |
+| Bent finger threshold | 110 degrees | At least one measured joint of each long finger must meet this threshold |
+
+These values come from the current source, including the user's later tuning.
+They are simulation values, not approved physical robot limits.
+The displacement limit is a sphere around each anchor, not a collision boundary.
+Exceeding it clears the anchor; the next valid OPEN can set another anchor.
+The loop is not a hard real-time controller.
+Slow calculation or display can make simulated time run slower than elapsed time.
+
+The solver uses a separate state and leaves actual joint positions unchanged.
+It checks joint and control ranges, with 0.0001 m position and 0.001 rad orientation tolerances.
+Its search uses at most 100 adjustments and 0.05 rad maximum adjustment per joint.
+It does not check collision paths or guarantee a straight end-effector path.
+step_simulation applies ideal bias-force compensation through qfrc_applied.
+This includes gravity and motion-dependent forces, outside actuator force limits.
+Simulation accuracy does not establish physical robot accuracy.
+
+Run commands from the active project environment:
+
+```bash
+python -m vision_teleop.camera
+python -m vision_teleop.hands
+python -m vision_teleop.simulation
+python -m vision_teleop.teleop
+```
+
+The camera command without --capture lists devices.
+The hands command without --capture reads continuously and uses the default hand model.
+The simulation command runs a fixed displacement demo, currently [0.08, 0.2, 0.0] m.
+The teleop command controls simulated XYZ from right-hand OPEN movement.
+Press q in the camera preview, or close the simulation window, to exit teleop.
+Do not run two camera programs at the same time.
+
+### Full design
 
 ```text
 Camera
@@ -287,7 +396,7 @@ Robot targets use the robot base coordinate system.
 Internal length units are meters; internal angle units are radians.
 An operator axis mapping is not a measured camera-to-robot calibration.
 
-The proposed mapping uses an anchor: hand position `h0`, actual TCP position `p0`, and actual orientation `R0`.
+The mapping uses an anchor: hand position `h0`, actual TCP position `p0`, and actual orientation `R0`.
 Translation uses `p_target = p0 + A_position * (h - h0)` and keeps `R0`.
 Orientation control keeps `p0` and uses `R_target = Exp(A_rotation * (h - h0)) * R0`.
 `Exp` converts a rotation vector to a rotation matrix.
@@ -306,20 +415,30 @@ Duplicate or stale source data must not create a new motion intent.
 
 ## 5. Models, devices, and later stages
 
-MediaPipe Hand Landmarker is the candidate hand model.
+MediaPipe Hand Landmarker is the current hand model.
 Its model file is separate from its Python package.
 The model can provide hand landmarks; it does not provide verified absolute hand depth.
 RealSense depth and matching image intrinsics supply the candidate metric position.
 
-Model approval includes the source, version, SHA-256 hash, license, and load test.
-Large model files and recordings stay outside Git.
-No model manifest exists yet.
+The hand model is stored at models/hand_landmarker.task.
+It was downloaded from the official MediaPipe model storage.
+The user confirmed model load and close.
+Its SHA-256 hash has not been recorded.
+The UR5e model comes from google-deepmind/mujoco_menagerie, directory universal_robots_ur5e.
+Only that model directory was downloaded.
+Its LICENSE file remains with the local model.
+The model source commit has not been recorded in this handbook.
+Downloaded models and generated binaries are not included in this source commit.
+No model manifest exists.
 
-Mock tests come before MuJoCo tests.
-A Mock backend provides repeatable responses without physical dynamics.
-MuJoCo needs an approved UR5e model, tool geometry, TCP, and inverse kinematics.
-Inverse kinematics converts a TCP pose into joint positions.
-Failure to find an allowed joint configuration must reject the target.
+Artificial input checks preceded camera-driven simulated control.
+No separate Mock backend exists.
+The current UR5e model has six joints and no gripper.
+Its attachment_site is the end-effector reference, not a calibrated gripper TCP.
+Inverse kinematics converts a target pose into joint positions.
+The current solver rejects a target when it cannot meet its error limits.
+This solver supports MuJoCo; it does not replace a physical UR controller.
+A physical UR interface can accept end-effector pose commands directly.
 
 Physical control starts with read-only feedback and then limited motion tests.
 The UR interface remains a candidate, not an approved implementation.
@@ -335,38 +454,46 @@ Debug reports are not training datasets.
 
 ## 6. Evidence and remaining work
 
+User reports and local checks are separate evidence sources.
+The following checks did not establish physical robot control.
+
 | Stage | Evidence | Limit |
 |---|---|---|
-| Repository and package | Commit 7794479; editable install, import, and dependency check passed | Empty package only |
-| USB and SDK | D435i detected; firmware 5.15.1.55; USB 3.2; pyrealsense2 2.58.4.10922 | Device access only |
-| Raw RGB-D | 60 groups; RGB 480x640x3 uint8; depth 480x640 uint16; stop completed | Short temporary check |
-| Depth scale | 0.0010000000474974513 meters per integer unit | No independent precision test |
-| Alignment | 60 groups; matching output sizes; nonzero fraction 0.9582975260416666 | No visual edge check |
-| Intrinsics | fx 606.06146; fy 606.03015; ppx 317.68954; ppy 246.67073 | Current 640x480 aligned profile only |
-| Distortion | inverse_brown_conrady; five zero coefficients | Reported profile, not a physical lens claim |
-| Point conversion | Pixel 320,240; depth 5.904m; XYZ 0.0225075,-0.0649869,5.904m | Background sample, not hand accuracy |
+| Camera | D435i, USB 3.2, RGB and depth 640x480, device reopen reported | No sustained source timing or precision study |
+| Geometry | Alignment, metric depth, intrinsics, pixel XYZ, and depth-window checks passed | Background depth can enter a palm sample |
+| Hands | Two hands, 21 landmarks each, correct labels and palm marker reported | No measured classification error rate |
+| Gesture | User confirmed OPEN after threshold changed to 130 degrees; FIST also works | Four fingers only; no temporal confirmation |
+| MuJoCo | 3.15.0 import, model window, home pose, close and reopen passed | No gripper or UR controller in the model |
+| Solver | Unchanged pose and +2 cm along each axis passed; +10 m rejected; original state unchanged | Numeric tests do not check path collisions |
+| Fixed movement | User reported position error 6.105649e-7 m, orientation error 1.095007e-7 rad, and zero control-target error | Ideal force compensation; simulated result only |
+| Single-step extraction | Time advanced one step; control-target change check passed | Not a timing performance measurement |
+| Mapping | Artificial right-hand inputs passed direction, gain, reset, stale, range, and ambiguity checks | Checks preceded later gain tuning |
+| Live target preview | User confirmed target XYZ follows the right hand | No robot movement during that check |
+| Camera thread | Two new frames and successful thread shutdown reported | That report contained zero detected hands |
+| Integrated XYZ | User confirmed XYZ movement and improved range and speed | Stable task trials, measured latency, and fault recovery remain incomplete |
 
-The reported nonzero depth fraction is not an accuracy score.
-Short checks do not prove sustained frame rate or control stability.
-The user has not supplied the proposed time-check results.
-Unapproved camera code, tests, and the separate P2 document were removed.
-Their software test results do not describe the current empty package.
+The nonzero depth fraction is not an accuracy score.
+The receive timestamp is a host monotonic timestamp, not camera exposure time.
+No source sequence or timestamp-domain check is implemented yet.
+No permanent test files were created for the chat-based checks.
 
 ### Next proposed increment
 
-The next task is a small permanent camera module with a fixed diagnostic command.
-The file list and public methods require approval first.
-No new implementation is part of this document change.
+Add right-hand FIST orientation control through hand translation.
+Keep the anchored end-effector position in orientation mode.
+Keep the anchored orientation in OPEN position mode.
+Mode changes must cancel the old target and establish a new actual-pose anchor.
+The first target in a new mode must not change the pose.
+The axis mapping, rotation order, gain, and angle limit require user approval.
+No orientation control is implemented by this document update.
 
 | Later step | Required evidence |
 |---|---|
-| Camera module | Start/read/close, alignment, metric depth, owned memory, clear failure, confirmed release |
-| Camera quality | Source timing, repeated frames, near-object distance, visible edge correspondence, numeric replay |
-| Hand perception | Both hands, identity ambiguity, OPEN/FIST/UNKNOWN, depth validity, source traceability |
-| Interaction and mapping | Enable, hold, mode switch, new anchor, no first-target jump, independent gripper |
-| Mock and simulation | Fixed position/orientation behavior, limits, stale input stop, explicit IK failure |
-| Physical devices | Verified feedback, stop behavior, controlled motion, independent gripper communication |
-| Stable teleoperation | Repeated tasks, measured delay, fault recovery, known limitations |
+| Orientation and mode switching | Correct axes, fixed target position, no first-target jump, hold and recovery |
+| Gripper | Approved model and communication, independent left-hand commands |
+| Stable simulated control | Repeated tasks, measured timing, jitter, stop behavior, and failure handling |
+| Physical devices | Read-only feedback first, verified TCP and limits, then controlled movement |
+| Data collection and training | Separate schema, synchronized observations and actions, approved framework |
 
 ### Review procedure
 
