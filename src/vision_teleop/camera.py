@@ -1,7 +1,7 @@
 """Access RealSense cameras and report device information."""
+
 import argparse
 import time
-
 from collections.abc import Callable
 from math import isfinite
 from statistics import median
@@ -9,6 +9,7 @@ from statistics import median
 import cv2
 import numpy as np
 import pyrealsense2 as rs
+
 
 def list_devices() -> list[dict[str, str]]:
     """Return information for each detected RealSense device."""
@@ -34,7 +35,14 @@ def list_devices() -> list[dict[str, str]]:
 
     return results
 
-def pixel_to_point( depth_m: np.ndarray,intrinsics: rs.intrinsics,x: int, y: int,depth_window_radius: int = 0,) -> list[float] | None:
+
+def pixel_to_point(
+    depth_m: np.ndarray,
+    intrinsics: rs.intrinsics,
+    x: int,
+    y: int,
+    depth_window_radius: int = 0,
+) -> list[float] | None:
     """Convert a pixel and its metric depth to a camera point."""
     if depth_window_radius < 0:
         raise ValueError("Depth window radius must not be negative.")
@@ -76,11 +84,15 @@ def pixel_to_point( depth_m: np.ndarray,intrinsics: rs.intrinsics,x: int, y: int
 
     return rs.rs2_deproject_pixel_to_point(intrinsics, [x, y], z)
 
-def read_frame( pipeline: rs.pipeline, align: rs.align, depth_scale: float,) -> dict[str, object]:
+
+def read_frame(
+    pipeline: rs.pipeline,
+    align: rs.align,
+    depth_scale: float,
+) -> dict[str, object]:
     """Read one RGB-D frame set and return independent image arrays."""
     frames = pipeline.wait_for_frames(timeout_ms=5000)
-    received_at_ns = time.monotonic_ns()    
-    
+    received_at_ns = time.monotonic_ns()
 
     if not frames.get_color_frame() or not frames.get_depth_frame():
         raise RuntimeError("A color frame or depth frame is missing.")
@@ -106,10 +118,14 @@ def read_frame( pipeline: rs.pipeline, align: rs.align, depth_scale: float,) -> 
         "aligned_depth": aligned_depth,
         "depth_m": depth_m,
         "intrinsics": intrinsics,
-        "received_at_ns": received_at_ns, 
+        "received_at_ns": received_at_ns,
     }
 
-def capture_frames(frame_count: int | None = None, preview: bool = False,frame_processor: Callable[[dict[str, object]], np.ndarray] | None = None,
+
+def capture_frames(
+    frame_count: int | None = None,
+    preview: bool = False,
+    frame_processor: Callable[[dict[str, object]], np.ndarray] | None = None,
 ) -> dict[str, object]:
     """Read RGB-D frames and align depth to the color image."""
 
@@ -118,8 +134,8 @@ def capture_frames(frame_count: int | None = None, preview: bool = False,frame_p
 
     pipeline = rs.pipeline()
     config = rs.config()
-    config.enable_stream(rs.stream.color, 640, 480, rs.format.rgb8, 30)
-    config.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 30)
+    config.enable_stream(rs.stream.color, 640, 480, rs.format.rgb8, 60)
+    config.enable_stream(rs.stream.depth, 640, 480, rs.format.z16, 60)
 
     align = rs.align(rs.stream.color)
     started = False
@@ -141,7 +157,7 @@ def capture_frames(frame_count: int | None = None, preview: bool = False,frame_p
             frames_received += 1
             display_rgb = frame["rgb"]
             if frame_processor is not None:
-                display_rgb = frame_processor(frame)            
+                display_rgb = frame_processor(frame)
 
             if preview:
                 display_bgr = cv2.cvtColor(display_rgb, cv2.COLOR_RGB2BGR)
@@ -158,11 +174,9 @@ def capture_frames(frame_count: int | None = None, preview: bool = False,frame_p
         center_y = depth_m.shape[0] // 2
         center_x = depth_m.shape[1] // 2
         center_raw = int(aligned_depth[center_y, center_x])
-        center_depth_m = (
-            float(depth_m[center_y, center_x]) if center_raw > 0 else None
-        )
+        center_depth_m = float(depth_m[center_y, center_x]) if center_raw > 0 else None
 
-        center_xyz_m = pixel_to_point( depth_m, intrinsics, center_x, center_y)   
+        center_xyz_m = pixel_to_point(depth_m, intrinsics, center_x, center_y)
 
         report = {
             "frames_received": frames_received,
@@ -182,7 +196,7 @@ def capture_frames(frame_count: int | None = None, preview: bool = False,frame_p
             "distortion_model": str(intrinsics.model),
             "distortion_coeffs": list(intrinsics.coeffs),
             "center_pixel": (center_x, center_y),
-            "center_xyz_m": center_xyz_m,            
+            "center_xyz_m": center_xyz_m,
         }
     finally:
         try:
@@ -198,9 +212,7 @@ def capture_frames(frame_count: int | None = None, preview: bool = False,frame_p
 
 def main() -> int:
     """Run a device query or a capture check."""
-    parser = argparse.ArgumentParser(
-        description="Query RealSense devices or check RGB-D capture."
-    )
+    parser = argparse.ArgumentParser(description="Query RealSense devices or check RGB-D capture.")
     parser.add_argument(
         "--capture",
         type=int,
@@ -216,7 +228,6 @@ def main() -> int:
 
     if args.preview and args.capture is None:
         parser.error("--preview requires --capture.")
-        
 
     try:
         if args.capture is not None:
