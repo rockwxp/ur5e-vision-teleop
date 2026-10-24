@@ -31,7 +31,7 @@ cspace:
   - 30.0
   - 30.0
 tool_frames:
-- wrist_3_link
+- grasp_point
 world_collision:
   geometry: arm
 self_collision:
@@ -94,6 +94,15 @@ geometry:
         - 0.002
         - -0.025
         radius: 0.038
+      # Fixed envelope for the standard Hand-E across its opening and closing stroke.
+      - center: [0.0, 0.0, 0.025]
+        radius: 0.065
+      - center: [0.0, 0.0, 0.065]
+        radius: 0.065
+      - center: [0.0, 0.0, 0.105]
+        radius: 0.065
+      - center: [0.0, 0.0, 0.14]
+        radius: 0.065
       shoulder_link:
       - center:
         - -0.006

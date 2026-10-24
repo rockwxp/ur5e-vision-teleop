@@ -76,7 +76,7 @@ class HandReceiver:
                     continue
                 if not 0 <= time.monotonic_ns() - timestamp <= MAXIMUM_DATA_AGE_NANOSECONDS:
                     continue
-                if timestamp <= self.latest_timestamp or len(hands) != 1:
+                if timestamp <= self.latest_timestamp or len(hands) > 1:
                     continue
                 for hand in hands:
                     if not isinstance(hand, dict):
@@ -92,6 +92,14 @@ class HandReceiver:
                         type(value) in (int, float) and math.isfinite(value) for value in position
                     ):
                         raise ValueError("Invalid hand position")
+                closure = message.get("gripper_closure")
+                if "gripper_closure" in message:
+                    if type(closure) not in (int, float) or not math.isfinite(closure):
+                        raise ValueError("Invalid gripper closure")
+                    if not 0.0 <= closure <= 1.0:
+                        raise ValueError("Invalid gripper closure")
+                if not hands and closure is None:
+                    continue
                 self.latest_timestamp = timestamp
                 if self.measure_latency:
                     message["accepted_at_ns"] = time.monotonic_ns()
@@ -137,7 +145,7 @@ def main():
     from pathlib import Path
 
     from vision_teleop.camera import capture_frames
-    from vision_teleop.hands import HandTracker, select_control_hand
+    from vision_teleop.hands import HandTracker, select_control_hand, select_gripper_closure
 
     model = Path(__file__).resolve().parents[2] / "models/hand_landmarker.task"
     publisher = HandPublisher()
@@ -148,11 +156,14 @@ def main():
         tracker.detect_frame(frame)
         detection_completed_at = time.monotonic_ns() if arguments.measure_latency else None
         control_hand = select_control_hand(tracker.latest_hand_positions)
-        if control_hand is not None:
+        closure = select_gripper_closure(tracker.latest_hand_positions)
+        if control_hand is not None or closure is not None:
             message = {
                 "received_at_ns": frame["received_at_ns"],
-                "hand_positions": [control_hand],
+                "hand_positions": [control_hand] if control_hand is not None else [],
             }
+            if closure is not None:
+                message["gripper_closure"] = closure
             if arguments.measure_latency:
                 message["detection_completed_at_ns"] = detection_completed_at
             publisher.send(message)

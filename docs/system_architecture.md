@@ -1,6 +1,6 @@
 # System Architecture and Flow Diagrams
 
-Updated: 2026-10-20
+Updated: 2026-10-24
 
 This document shows the implemented system.
 Use the [development handbook](development_handbook.md) for installation, operation, and test results.
@@ -10,14 +10,15 @@ The diagrams use Mermaid. View this file in a Markdown viewer with Mermaid suppo
 
 ## 1. Scope and system boundary
 
-The system controls a UR5e in Isaac Sim 6.2 with right-hand input.
+The system controls a UR5e pose with the right hand and Hand-E closure with the left hand.
 OPEN controls position. FIST controls orientation through hand translation.
-UNKNOWN produces no message. It does not cancel an accepted robot target.
-Left-hand gripper control, recording, training, and real-robot deployment are not implemented.
+UNKNOWN omits that hand input. If both inputs are absent, no message is sent.
+An omitted input does not renew its timer. Each target expires after 200 ms without its own input.
+Object grasping, recording, training, and real-robot deployment are not validated.
 
 ```mermaid
 flowchart LR
-    Operator["Operator: right-hand movement"] --> Camera["RealSense D435i"]
+    Operator["Operator: right-hand movement and left-hand shape"] --> Camera["RealSense D435i"]
     subgraph Computer["One computer"]
         Vision["Vision process: Python 3.11"]
         Link["ZeroMQ PUB/SUB over local TCP"]
@@ -85,7 +86,7 @@ flowchart TD
     Robot --> Motion["NVIDIA RmpFlowController"]
     HandModel["hand_landmarker.task"] -.-> Tracker
     RobotFiles["URDF, XRDF, RMPflow YAML"] -.-> Motion
-    Asset["Official Isaac 6.2 UR5e USD asset"] -.-> Robot
+    Asset["Official Isaac 6.2 UR5e and Hand-E USD assets"] -.-> Robot
 ```
 
 | File | Main responsibility |
@@ -109,9 +110,10 @@ flowchart TD
     Convert --> Detect["detect_frame: MediaPipe hand landmarks"]
     Detect --> Shape["Classify four long fingers: OPEN, FIST, UNKNOWN"]
     Shape --> Palm["Calculate palm pixel and metric XYZ"]
-    Palm --> Select{"Exactly one valid Right OPEN or FIST?"}
-    Select -- Yes --> Publish["Publish one observation"]
-    Select -- No --> Skip["Send nothing"]
+    Palm --> Select["Select right pose input and left closure independently"]
+    Select --> Valid{"At least one valid input?"}
+    Valid -- Yes --> Publish["Publish one combined packet"]
+    Valid -- No --> Skip["Send nothing"]
     Publish --> Draw["draw_frame: draw saved results"]
     Skip --> Draw
     Draw --> Display["Display preview if enabled"]
@@ -148,9 +150,9 @@ The thumb does not select the mode.
 | --- | --- | --- |
 | Camera to tracker | `rgb`, `aligned_depth`, `depth_m`, `intrinsics`, `received_at_ns` | RGB: 480x640x3 uint8; aligned depth: 480x640 uint16; metric depth: float32 meters |
 | Tracker to selection | Hand label, hand shape, palm pixel, camera position | Up to two detected hands; XYZ can be absent |
-| Publisher to subscriber | Receipt timestamp and one valid right-hand observation | Single-part JSON; XYZ contains three finite numbers in meters |
+| Publisher to subscriber | Receipt timestamp, optional right-hand observation, optional gripper_closure | Single-part JSON; XYZ contains three finite numbers in meters |
 | Mapper to robot | `mode`, `position_meters`, `orientation_matrix`, `rotation_angles_radians` | Position: length 3; orientation: 3x3 matrix; angles: length 3 |
-| Robot to RMPflow | Actual joints, target wrist position and orientation, obstacles | Joint angles: radians; target position: meters; quaternion order: w, x, y, z |
+| Robot to RMPflow | Actual joints, target grasp-point position and orientation, obstacles | Joint angles: radians; target position: meters; quaternion order: w, x, y, z |
 | RMPflow to articulation | Six joint positions and velocities | Radians and radians per second |
 
 Normal wire message:
@@ -169,7 +171,11 @@ Normal wire message:
 ```
 
 The timestamp value above is an example, not a current timestamp.
-No image, robot target, or robot state is sent in this message.
+The example contains right-hand input only.
+Add `"gripper_closure": 0.0` for left OPEN or `1.0` for left FIST.
+Use `"hand_positions": []` when only left input is valid.
+Omit gripper_closure for left UNKNOWN or missing/ambiguous left input.
+At least one valid control input is required. No image or robot feedback is sent.
 Measurement mode adds `detection_completed_at_ns` and `published_at_ns` on the wire.
 The subscriber adds `accepted_at_ns` locally in measurement mode.
 
@@ -189,39 +195,41 @@ flowchart TD
     Save --> Read
     Return --> Update{"Valid result returned?"}
     Update -- Yes --> Target["Update robot target"]
-    Update -- No --> Retain["Keep existing robot target"]
+    Update -- No --> Retain["Keep target until its independent timeout"]
 ```
 
 Validation requires a JSON object no larger than 16,384 bytes, an integer timestamp,
-and exactly one Right OPEN/FIST record with a finite three-number XYZ list.
+and zero or one Right OPEN/FIST record with a finite three-number XYZ list.
+An optional gripper_closure must be a finite number from 0 to 1, not a boolean.
+An empty hand list requires a valid gripper_closure field.
 Message age must be from 0 to 200 ms at receipt.
 The timestamp must exceed the last accepted timestamp; duplicates and older messages are rejected.
-The 200 ms limit does not expire an accepted robot target.
+A separate 200 ms timer cancels each target after its own last accepted input.
 
 Both sockets use CONFLATE and LINGER=0. Messages have one part.
 CONFLATE selects the latest arrival, not the latest valid observation; validation follows receipt.
-If the latest arrival is invalid, the previous accepted robot target remains active.
+If the latest arrival is invalid, it does not renew either target timer.
 PUB/SUB does not confirm delivery or replay history to a new subscriber.
 Connection setup and reconnection take time; a new subscriber needs a new valid publication.
 
 ## 6. OPEN and FIST business logic
 
-An anchor is the saved hand position and actual wrist pose at the start of a mode.
+An anchor is the saved hand position and actual grasp-point pose at the start of a mode.
 A new valid mode sets a new anchor before it calculates displacement.
 No input does not reset the anchor.
 
 ```mermaid
 flowchart TD
-    Input["Accepted hand observation and actual wrist pose"] --> Mode{"First input or mode changed?"}
-    Mode -- Yes --> Anchor["Save current hand position and actual wrist pose"]
+    Input["Accepted hand observation and actual grasp-point pose"] --> Mode{"First input or mode changed?"}
+    Mode -- Yes --> Anchor["Save current hand position and actual grasp-point pose"]
     Mode -- No --> Keep["Keep existing anchor"]
     Anchor --> Delta["Hand displacement = current position minus anchor position"]
     Keep --> Delta
     Delta --> Shape{"Hand shape"}
-    Shape -- OPEN --> Translation["Map displacement to world XYZ; scale by 5"]
+    Shape -- OPEN --> Translation["Map displacement to world XYZ; scale by 1"]
     Translation --> Clamp["Clamp displacement radius to 0.3 m"]
     Clamp --> Position["Target position = anchored position plus displacement; keep anchored orientation"]
-    Shape -- FIST --> Rotation["Map displacement to roll, pitch, yaw; scale by 20 rad per meter"]
+    Shape -- FIST --> Rotation["Map displacement to roll, pitch, yaw; scale by 5 rad per meter"]
     Rotation --> Angles["Clamp each angle to plus or minus 80 degrees"]
     Angles --> Orientation["Target orientation = Rz times Ry times Rx times anchored orientation; keep anchored position"]
     Position --> Store["Replace accepted target"]
@@ -230,13 +238,37 @@ flowchart TD
 
 | Mode | Camera displacement mapping | Fixed part |
 | --- | --- | --- |
-| OPEN | World XYZ increment = `5 * [dx, dz, -dy]`, then radius clamp | Anchored orientation |
-| FIST | Roll, pitch, yaw increments = `20 * [dz, -dy, dx]`, then angle clamp | Anchored position |
+| OPEN | World XYZ increment = `1 * [dx, dz, -dy]`, then radius clamp | Anchored orientation |
+| FIST | Roll, pitch, yaw increments = `5 * [dz, -dy, dx]`, then angle clamp | Anchored position |
 
 Camera X points right, Y points down, and Z points away from the camera.
 The mapping is an explicit control convention, not a calibrated camera-to-robot transform.
 FIST uses hand translation; the operator does not need to rotate the palm.
-The controlled robot frame is `wrist_3_link`, not a calibrated gripper tool point.
+The controlled frame is `grasp_point`: wrist-local [0, 0, 0.15] m between the finger tips.
+The standard Hand-E model is attached to this wrist. Left-hand input sets its closure target.
+
+```mermaid
+flowchart TD
+    Wrist["UR5e wrist_3_link: physical mount"] --> Mount["Fixed Hand-E mounting joint"]
+    Mount --> Base["Hand-E base_link"]
+    Base --> Left["Slider_1: target = -closure * 0.025 m"]
+    Base --> Right["Slider_2: target = -closure * 0.025 m"]
+    Input["Left OPEN: 0; FIST: 1; UNKNOWN: no field"] --> Target["Stored gripper closure"]
+    Target --> Drive["apply_action: gripper_indices only"]
+    Drive --> Left
+    Drive --> Right
+    Planner["RMPflow: six arm joints"] --> Wrist
+    Envelope["Fixed Hand-E collision envelope on wrist_3_link"] -.-> Planner
+```
+
+The articulation has eight movable joints. RMPflow commands only the six arm joints.
+The two sliders follow the stored closure target through force-limited joint drives.
+Runtime limits are -0.025 to 0 m: zero opens to 50 mm; negative travel closes the fingertips.
+Only the runtime stage overrides the source asset limits.
+Gripper-only packets leave the arm target and hand anchor unchanged.
+The physical wrist-camera housing and photographed finger dimensions remain unmodeled.
+A virtual side-mounted wrist camera supplies a second viewport.
+See the handbook for the standard-model mounting transform and assembly limits.
 
 ```mermaid
 stateDiagram-v2
@@ -247,15 +279,15 @@ stateDiagram-v2
     OrientationTarget --> OrientationTarget: Valid FIST; update from existing anchor
     PositionTarget --> OrientationTarget: Valid FIST; create new anchor
     OrientationTarget --> PositionTarget: Valid OPEN; create new anchor
-    PositionTarget --> PositionTarget: No new valid message; retain target and anchor
-    OrientationTarget --> OrientationTarget: No new valid message; retain target and anchor
-    PositionTarget --> NoTarget: Pause or missing controller output
-    OrientationTarget --> NoTarget: Pause or missing controller output
+    PositionTarget --> PositionTarget: No right input for less than 200 ms
+    OrientationTarget --> OrientationTarget: No right input for less than 200 ms
+    PositionTarget --> NoTarget: Right timeout, pause, or missing controller output
+    OrientationTarget --> NoTarget: Right timeout, pause, or missing controller output
 ```
 
 UNKNOWN is a vision result, not a robot control mode.
 Before the first target, the robot maintains its initial joints.
-After a valid target, silence permits motion toward that target and maintenance at that target.
+After right timeout, capture actual joints and clear the anchor. Recovery starts from the actual pose.
 If a target is unreachable, the controller can stop short of it; arrival is not guaranteed.
 
 ## 7. Isaac execution and local feedback
@@ -267,7 +299,8 @@ flowchart TD
     Pause --> Loop
     Playing -- Yes --> Receive["Read latest valid observation if available"]
     Receive --> Update["Update target only when a valid observation arrives"]
-    Update --> Exists{"Target exists?"}
+    Update --> Timeout["Check independent 200 ms timers; capture actual joints on expiry"]
+    Timeout --> Exists{"Arm target exists?"}
     Exists -- No --> Hold["Maintain initial joints or captured actual joints"]
     Exists -- Yes --> Actual["Read actual joint positions and velocities"]
     Actual --> Target["Convert target matrix to quaternion"]
@@ -282,7 +315,8 @@ flowchart TD
     Finite -- No --> Error["Raise error and exit"]
     Finite -- Yes --> Apply["Apply joint positions and velocities"]
     Hold --> Apply
-    Apply --> Physics["Advance physics once"]
+    Apply --> Fingers["Apply finger closure target or captured finger hold positions"]
+    Fingers --> Physics["Advance physics once"]
     Physics --> Render["Render when due; update target marker"]
     Render --> Schedule["Wait for next scheduled step if time remains"]
     Schedule --> Loop
@@ -292,7 +326,10 @@ Isaac Stop exits the loop. A controller-reset failure also raises an error.
 Actual robot state feeds the next RMPflow calculation inside the Isaac process.
 Physics is scheduled at 120 steps/s; the main loop requests rendering about 30 times/s.
 Rendering and control share the main loop. Render work can delay the next receive call.
-The gray floor, table, and four legs have physical collision shapes and matching RMPflow obstacles.
+The warm-ivory tabletop and four gray legs have physical collision shapes and matching RMPflow obstacles.
+There is no floor or visible background dome. The overhead light and two broad fill lights illuminate the arm and fingers.
+An orange dynamic block has gravity, mass, friction, and collision for manual pick and place.
+It is not a fixed planner obstacle. Contact and friction must carry it; no attachment is created.
 The base stays at the world origin. RMPflow currently uses CPU arrays for motion calculation.
 
 ## 8. Execution sequence and timing points
@@ -308,10 +345,10 @@ sequenceDiagram
     Note over Vision: t0: received_at_ns after frame retrieval
     Vision->>Vision: Align depth, detect hands, classify, compute XYZ
     Note over Vision: t1: detection_completed_at_ns
-    alt Valid right OPEN or FIST
+    alt Valid right or left OPEN or FIST
         Note over Vision: t2: published_at_ns before JSON encoding
         Vision->>ZMQ: Publish observation
-    else UNKNOWN or invalid position
+    else Neither hand has valid control input
         Note over Vision: No publication
     end
     Vision->>Vision: Draw results and display preview
@@ -370,3 +407,77 @@ The launcher does not restart a failed process; it closes the pair.
 - Publish before drawing.
 - Do not describe configured camera rate as measured recognition rate.
 - Do not describe command submission time as robot arrival time.
+
+
+## Independent left and right timeout
+
+```mermaid
+flowchart TD
+    Message["Accepted input"] --> Right{"Right data present?"}
+    Message --> Left{"Closure present?"}
+    Right -- Yes --> RightTime["Renew right timer only"]
+    Left -- Yes --> LeftTime["Renew left timer only"]
+    Step["Each physics step"] --> Check["Check elapsed time for each hand"]
+    Check --> Arm["Right elapsed >= 200 ms: cancel pose and anchor; hold actual arm joints"]
+    Check --> Gripper["Left elapsed >= 200 ms: cancel closure; hold actual finger joints"]
+    Arm --> Resume["Next right input anchors the actual grasp-point pose"]
+```
+
+Times use the Isaac monotonic clock at input acceptance.
+No new packet is needed to trigger expiry. Invalid packets renew neither timer.
+The hold target is captured once. Hold velocity targets are zero; actual velocity can take time to settle.
+The gripper retains two actual joint positions, not an averaged closure ratio.
+New input is checked for a preceding timeout before its target is generated.
+
+
+## Wrist view and physical scene
+
+```mermaid
+flowchart LR
+    Wrist["Physical wrist_3_link"] --> Camera["Child USD Camera: fixed local transform"]
+    Scene["Lit physical scene: arm, fingers, table, dynamic object"] --> Render["Isaac renderer"]
+    Camera --> Render
+    Render --> Overview["Existing overview viewport"]
+    Render --> Preview["Wrist Camera viewport: 640 x 480"]
+```
+
+The camera follows the wrist transform. Its image does not enter the hand-control network.
+Both viewports update in the existing render loop. Headless tests capture RGB without a window.
+Lights and the camera have no physical housing. They do not introduce collision obstacles.
+The table has fixed collision; the pick object has dynamic collision, gravity, mass, and friction.
+
+
+## Fixed grasp-point rotation
+
+```mermaid
+flowchart LR
+    Fist["FIST hand displacement: 5 rad/m"] --> Target["Fixed grasp position and new orientation"]
+    Target --> RMP["RMPflow tool_frame: grasp_point"]
+    RMP --> Joints["Six arm joint targets"]
+    Joints --> Wrist["Wrist translates and rotates"]
+    Wrist --> Tip["Finger midpoint tracks the fixed target position"]
+```
+
+The wrist and grasp point share orientation. Their position offset is 0.15 m along wrist +Z.
+The camera remains mounted on the wrist. It moves with the compensated wrist motion.
+
+
+## Physical grip and release
+
+```mermaid
+flowchart LR
+    Left["Valid left OPEN or FIST"] --> Target["Existing finger target"]
+    Target --> Drive["Two force-limited joint drives"]
+    Drive --> Fingers["Finger colliders: convex decomposition"]
+    Fingers --> Contact["Physical contact and friction with the block"]
+    Contact --> Lift["Block follows when contact supports its weight"]
+    Open["OPEN separates the fingers"] --> Release["Block is released and rests on the table"]
+    Timeout["No valid left input for 200 ms"] --> Hold["Replace target with actual finger positions"]
+    Hold --> Drive
+```
+
+The block remains a separate 0.05 kg rigid body throughout the grasp.
+No fixed attachment, parent change, or object pose command creates the grip.
+Contact offsets are 2 mm for the table, block, and Hand-E colliders; rest offsets are zero.
+Finger static and dynamic friction are 1.0 and 0.8. Restitution is zero.
+These settings do not change RMPflow obstacle margins or hand-control timing.

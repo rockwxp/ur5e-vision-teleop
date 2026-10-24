@@ -8,7 +8,7 @@ class RightHandPoseControl:
 
     def __init__(self) -> None:
         """Set movement limits and clear starting positions."""
-        self.movement_scale = 5
+        self.movement_scale = 1
         self.maximum_displacement_meters = 0.3
 
         self.hand_start_position = None
@@ -107,7 +107,7 @@ def calculate_orientation_target(
     hand_displacement_meters: numpy.ndarray,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Convert hand displacement into an orientation target."""
-    rotation_gain_radians_per_meter = 20.0
+    rotation_gain_radians_per_meter = 5.0
     maximum_angle_radians = numpy.deg2rad(80.0)
 
     rotation_angles_radians = (

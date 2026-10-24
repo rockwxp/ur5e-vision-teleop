@@ -112,4 +112,10 @@ Source: Universal Robots ROS ur_description. No hardware interface is included. 
     <parent link="flange" />
     <child link="tool0" />
   </joint>
+  <link name="grasp_point" />
+  <joint name="wrist_to_grasp_point" type="fixed">
+    <parent link="wrist_3_link" />
+    <child link="grasp_point" />
+    <origin xyz="0 0 0.15" rpy="0 0 0" />
+  </joint>
 </robot>

@@ -59,6 +59,19 @@ def select_control_hand(hand_positions):
     }
 
 
+def select_gripper_closure(hand_positions):
+    """Return a closure target for one valid left hand."""
+    left_hands = [hand for hand in hand_positions if hand["hand_label"] == "Left"]
+    if len(left_hands) != 1:
+        return None
+    shape = left_hands[0]["hand_shape"]
+    if shape == "OPEN":
+        return 0.0
+    if shape == "FIST":
+        return 1.0
+    return None
+
+
 def calculate_joint_angle(
     first_point,
     joint_point,
@@ -354,7 +367,7 @@ def draw_hands(
             text_y += following_line_spacing
     control_hand = select_control_hand(hand_positions)
     if control_hand is None:
-        status = "Right control: INACTIVE | No message sent"
+        status = "Right control: INACTIVE | No arm update"
     elif control_hand["hand_shape"] == "OPEN":
         status = "Right control: OPEN | Position"
     else:

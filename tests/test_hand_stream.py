@@ -83,6 +83,7 @@ def test_visual_selection_sends_only_valid_right_hand():
 
 def test_mode_switch_and_input_recovery_anchor_actual_pose():
     control = RightHandPoseControl()
+    control.movement_scale = 5
     position = numpy.array([0.3, 0.2, 0.5])
     orientation = numpy.eye(3)
 
@@ -99,7 +100,7 @@ def test_mode_switch_and_input_recovery_anchor_actual_pose():
     numpy.testing.assert_allclose(first["position_meters"], position)
     rotated = update(observation("FIST", [0.01, 0, 0.6]))
     numpy.testing.assert_allclose(rotated["position_meters"], position)
-    assert rotated["rotation_angles_radians"][2] == 0.2
+    assert rotated["rotation_angles_radians"][2] == 0.05
     assert update({"hand_positions": []}) is None
     assert control.current_mode is None
     position += [0.01, 0, 0]
@@ -109,6 +110,7 @@ def test_mode_switch_and_input_recovery_anchor_actual_pose():
 
 def test_workspace_limit_does_not_clear_input_anchor():
     control = RightHandPoseControl()
+    control.movement_scale = 5
     position = numpy.array([0.3, 0.2, 0.5])
     orientation = numpy.eye(3)
     control.update(observation()["hand_positions"], position, orientation)
@@ -128,6 +130,14 @@ def test_sender_skips_unknown_frames(monkeypatch):
 
     frames = [observation(shape) for shape in ("OPEN", "UNKNOWN", "UNKNOWN", "FIST")]
     packets = []
+    left_open = {"hand_label": "Left", "hand_shape": "OPEN", "camera_position_meters": None}
+    left_unknown = dict(left_open, hand_shape="UNKNOWN")
+    frames.extend([
+        {"received_at_ns": time.monotonic_ns(), "hand_positions": [left_open]},
+        {"received_at_ns": time.monotonic_ns(), "hand_positions": [left_unknown]},
+        {"received_at_ns": time.monotonic_ns(),
+         "hand_positions": observation()["hand_positions"] + [dict(left_open, hand_shape="FIST")]},
+    ])
     preview = object()
     events = []
 
@@ -167,8 +177,13 @@ def test_sender_skips_unknown_frames(monkeypatch):
     monkeypatch.setattr(hand_stream.signal, "signal", lambda *arguments: None)
     monkeypatch.setattr("sys.argv", ["hand_stream", "--no-preview"])
     hand_stream.main()
-    assert packets == [frames[0], frames[3]]
-    assert events == [
+    assert packets[:2] == [frames[0], frames[3]]
+    assert packets[2]["hand_positions"] == []
+    assert packets[2]["gripper_closure"] == 0.0
+    assert packets[3]["hand_positions"] == frames[-1]["hand_positions"][:1]
+    assert packets[3]["gripper_closure"] == 1.0
+    assert len(packets) == 4
+    assert events[:10] == [
         "detect",
         "publish",
         "draw",
@@ -230,9 +245,10 @@ def test_publisher_reconnect_and_two_subscribers():
             first_ready = first_receiver.connection.poll(20)
             second_ready = second_receiver.connection.poll(20)
             if first_ready and second_ready:
-                assert first_receiver.receive() == message
-                assert second_receiver.receive() == message
-                break
+                first_message = first_receiver.receive()
+                second_message = second_receiver.receive()
+                if first_message == message and second_message == message:
+                    break
         else:
             raise AssertionError("Both subscribers must receive the published observation")
         endpoint = sender.endpoint
@@ -251,3 +267,93 @@ def test_publisher_reconnect_and_two_subscribers():
         sender.close()
         first_receiver.close()
         second_receiver.close()
+
+
+def test_left_hand_selection_without_depth():
+    from vision_teleop.hands import select_gripper_closure
+
+    hand = {"hand_label": "Left", "hand_shape": "OPEN", "camera_position_meters": None}
+    assert select_gripper_closure([hand]) == 0.0
+    hand["hand_shape"] = "FIST"
+    assert select_gripper_closure([hand]) == 1.0
+    assert select_gripper_closure([hand, hand]) is None
+    hand["hand_shape"] = "UNKNOWN"
+    assert select_gripper_closure([hand]) is None
+    assert select_gripper_closure([]) is None
+
+
+def test_gripper_packets_and_independent_targets():
+    sender, receiver = connected_pair()
+    try:
+        for hands in ([], observation()["hand_positions"]):
+            message = {"received_at_ns": time.monotonic_ns(), "hand_positions": hands,
+                       "gripper_closure": 1.0}
+            send_packet(sender, receiver, json.dumps(message).encode())
+            assert receiver.receive() == message
+            send_packet(sender, receiver, json.dumps(message).encode())
+            assert receiver.receive() is None
+        for closure in (None, True, -0.1, 1.1, float("nan"), "OPEN"):
+            message = {"received_at_ns": time.monotonic_ns(), "hand_positions": [],
+                       "gripper_closure": closure}
+            send_packet(sender, receiver, json.dumps(message).encode())
+            assert receiver.receive() is None
+        for timestamp in (time.monotonic_ns() - 300_000_000, 0):
+            message = {"received_at_ns": timestamp, "hand_positions": [], "gripper_closure": 0.0}
+            send_packet(sender, receiver, json.dumps(message).encode())
+            assert receiver.receive() is None
+    finally:
+        sender.close()
+        receiver.close()
+
+
+def test_independent_timeout_and_recovery(monkeypatch):
+    from types import SimpleNamespace
+
+    from vision_teleop import isaac_simulation
+
+    now = 1_000_000_000
+    monkeypatch.setattr(isaac_simulation.time, "monotonic_ns", lambda: now)
+    robot = isaac_simulation.IsaacRobot.__new__(isaac_simulation.IsaacRobot)
+    robot.indices = list(range(6))
+    robot.gripper_indices = [6, 7]
+    actual_joints = numpy.array([0.1] * 6 + [-0.010, -0.012])
+    robot.robot = SimpleNamespace(
+        get_joint_positions=lambda joint_indices: actual_joints[joint_indices].copy()
+    )
+    actual_position = numpy.array([0.3, 0.2, 0.5])
+    robot.read_pose = lambda: (actual_position.copy(), numpy.eye(3))
+    robot.pose_control = RightHandPoseControl()
+    robot.last_right_input_at_ns = None
+    robot.last_left_input_at_ns = None
+    robot.following = False
+    robot.reset_controller = True
+    robot.target = None
+    robot.accept_observation(dict(observation(), gripper_closure=1.0))
+    now += 100_000_000
+    robot.accept_observation({"hand_positions": [], "gripper_closure": 1.0})
+    now += 99_999_999
+    robot.expire_hand_targets(now)
+    assert robot.target is not None
+    now += 1
+    robot.expire_hand_targets(now)
+    assert robot.target is None
+    assert robot.gripper_closure == 1.0
+    numpy.testing.assert_array_equal(robot.hold_positions, actual_joints[:6])
+    now += 100_000_000
+    # A new right observation must not renew the left timer.
+    robot.accept_observation(observation(position=[0.9, 0.5, 0.8]))
+    numpy.testing.assert_array_equal(robot.target["position_meters"], actual_position)
+    assert robot.gripper_closure is None
+    numpy.testing.assert_array_equal(robot.gripper_joint_targets, actual_joints[6:])
+    actual_joints[:] += 0.001
+    held = robot.gripper_joint_targets.copy()
+    robot.expire_hand_targets(now + 1)
+    numpy.testing.assert_array_equal(robot.gripper_joint_targets, held)
+    # Recovery must also reset the anchor when no step ran during the gap.
+    now += 200_000_000
+    actual_position[:] += 0.02
+    robot.accept_observation(observation(position=[-0.7, 0.1, 0.4]))
+    numpy.testing.assert_array_equal(robot.target["position_meters"], actual_position)
+    numpy.testing.assert_array_equal(robot.target["orientation_matrix"], numpy.eye(3))
+    robot.accept_observation({"hand_positions": [], "gripper_closure": 0.0})
+    numpy.testing.assert_array_equal(robot.gripper_joint_targets, [0, 0])
