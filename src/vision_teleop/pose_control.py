@@ -6,10 +6,11 @@ import numpy
 class RightHandPoseControl:
     """Track hand and robot starting positions."""
 
-    def __init__(self) -> None:
+    def __init__(self, rotation_gain_radians_per_meter: float = 5.0) -> None:
         """Set movement limits and clear starting positions."""
-        self.movement_scale = 1
-        self.maximum_displacement_meters = 0.3
+        self.rotation_gain_radians_per_meter = rotation_gain_radians_per_meter
+        self.movement_scale = 2
+        self.maximum_displacement_meters = 0.5
 
         self.hand_start_position = None
         self.robot_start_position = None
@@ -70,6 +71,7 @@ class RightHandPoseControl:
             target_orientation, rotation_angles = calculate_orientation_target(
                 self.robot_start_orientation,
                 hand_displacement,
+                self.rotation_gain_radians_per_meter,
             )
 
             return {
@@ -82,8 +84,8 @@ class RightHandPoseControl:
         robot_displacement = (
             numpy.array(
                 [
-                    hand_displacement[0],
-                    hand_displacement[2],
+                    -hand_displacement[0],
+                    -hand_displacement[2],
                     -hand_displacement[1],
                 ]
             )
@@ -105,9 +107,9 @@ class RightHandPoseControl:
 def calculate_orientation_target(
     initial_orientation_matrix: numpy.ndarray,
     hand_displacement_meters: numpy.ndarray,
+    rotation_gain_radians_per_meter: float = 5.0,
 ) -> tuple[numpy.ndarray, numpy.ndarray]:
     """Convert hand displacement into an orientation target."""
-    rotation_gain_radians_per_meter = 5.0
     maximum_angle_radians = numpy.deg2rad(80.0)
 
     rotation_angles_radians = (

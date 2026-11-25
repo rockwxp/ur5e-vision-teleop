@@ -19,6 +19,9 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 camera_arguments=()
 for argument in "$@"; do
+    if [[ "$argument" == "--mirror-joints" ]]; then
+        exec "$isaac_python" -B "$project_root/src/vision_teleop/isaac_simulation.py" "$@"
+    fi
     if [[ "$argument" == "--measure-latency" ]]; then
         camera_arguments+=("--measure-latency")
     fi

@@ -11,6 +11,103 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
 from isaacsim import SimulationApp
 
+def check_joint_mirror(robot):
+    import struct
+    import numpy
+
+    from vision_teleop.isaac_simulation import JOINT_NAMES
+    from vision_teleop.robot_state_stream import JointSample, RobotStateReceiver, decode_joint_state
+
+    def test_packet(names, angles):
+        encoded = [name.encode() for name in names]
+        header = struct.pack("<5I", 0, 1, 0, 0, len(names))
+        fields = b"".join(struct.pack("<I", len(name)) + name for name in encoded)
+        return header + fields + struct.pack(f"<I{len(angles)}dII", len(angles), *angles, 0, 0)
+
+    expected = tuple(numpy.asarray(robot.hold_positions) + numpy.arange(6) * 0.02)
+    stamp, ordered = decode_joint_state(test_packet(JOINT_NAMES[::-1], expected[::-1]), JOINT_NAMES)
+    assert ordered == expected
+    for names, angles in [(JOINT_NAMES[:-1], expected[:-1]), (JOINT_NAMES[:1] * 6, expected),
+                          (JOINT_NAMES, (float("nan"),) + expected[1:])]:
+        try:
+            decode_joint_state(test_packet(names, angles), JOINT_NAMES)
+        except (KeyError, ValueError):
+            continue
+        raise AssertionError("Invalid joint state accepted")
+    sample = JointSample(0, stamp, ordered)
+    assert robot.mirror_step(sample, 199_000_000) == "LIVE"
+    assert robot.mirror_step(sample, 200_000_000) == "STALE"
+
+    def read_arm():
+        return robot.robot.get_joint_positions(joint_indices=robot.indices).copy()
+
+    numpy.testing.assert_allclose(read_arm(), expected, atol=0.001, rtol=0)
+    print("mirror_name_order_invalid_frames_and_timeout_boundary: passed", flush=True)
+
+    def wait_for_sample(receiver, minimum_stamp=0):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            sample = receiver.latest
+            if sample and sample.source_stamp_ns > minimum_stamp:
+                if robot.mirror_step(sample, time.monotonic_ns()) == "LIVE":
+                    return sample
+            time.sleep(0.005)
+        raise RuntimeError("No fresh joint state within 12 seconds")
+
+    receiver = RobotStateReceiver(JOINT_NAMES)
+    try:
+        first = wait_for_sample(receiver)
+        start = time.monotonic()
+        maximum = numpy.zeros(6)
+        previous_stamp = 0
+        count = 0
+        while time.monotonic() - start < 10:
+            sample = receiver.latest
+            assert robot.mirror_step(sample, time.monotonic_ns()) == "LIVE"
+            robot.world.render()
+            maximum = numpy.maximum(maximum, numpy.abs(read_arm() - sample.angles))
+            if sample.source_stamp_ns != previous_stamp:
+                count += 1
+                previous_stamp = sample.source_stamp_ns
+            time.sleep(0.005)
+        print("mirror_seconds:", time.monotonic() - start, "unique_samples:", count, flush=True)
+        assert count > 1 and sample.source_stamp_ns > first.source_stamp_ns
+        for name, error in zip(JOINT_NAMES, maximum):
+            print(f"mirror_max_error_rad {name}: {error:.10g}", flush=True)
+        assert numpy.all(maximum < 0.001)
+    finally:
+        receiver.close()
+
+    last = receiver.latest
+    # Keep the receiver's last measurement and continue the display loop.
+    assert robot.mirror_step(last, time.monotonic_ns()) == "LIVE"
+    held = read_arm()
+    stale_at_ms = None
+    while True:
+        now = time.monotonic_ns()
+        age = now - last.received_at_ns
+        status = robot.mirror_step(last, now)
+        robot.world.render()
+        numpy.testing.assert_allclose(read_arm(), held, atol=1e-6, rtol=0)
+        if status == "STALE" and stale_at_ms is None:
+            stale_at_ms = age / 1e6
+        if age >= 600_000_000:
+            break
+    assert stale_at_ms is not None and stale_at_ms >= 200
+    print("mirror_first_stale_ms:", stale_at_ms, "held_ms:", age / 1e6, flush=True)
+    receiver = RobotStateReceiver(JOINT_NAMES)
+    try:
+        fresh = wait_for_sample(receiver, last.source_stamp_ns)
+        robot.world.render()
+        numpy.testing.assert_allclose(read_arm(), fresh.angles, atol=0.001, rtol=0)
+        print("mirror_resubscribed_new_stamp_and_pose: passed", flush=True)
+    finally:
+        receiver.close()
+
+
+mirror_test = "--mirror-joints" in sys.argv
+if mirror_test:
+    sys.argv.remove("--mirror-joints")
 application = SimulationApp({"headless": True})
 exit_code = 0
 try:
@@ -28,6 +125,9 @@ try:
     )
 
     robot = IsaacRobot()
+    if mirror_test:
+        check_joint_mirror(robot)
+        sys.exit(0)
     pick_orientation = robot.read_pose()[1].copy()
     assert version("isaacsim").startswith("6.2."), version("isaacsim")
     stage = robot.world.stage
@@ -382,7 +482,7 @@ try:
     assert robot.target is not None
     anchor = robot.read_pose()[0].copy()
     for _ in range(600):
-        deliver("OPEN", [0.02 / robot.pose_control.movement_scale, 0, 0.6])
+        deliver("OPEN", [-0.02 / robot.pose_control.movement_scale, 0, 0.6])
         robot.step()
     assert robot.read_pose()[0][0] > anchor[0] + 0.015
     for _ in range(240):
@@ -431,7 +531,7 @@ try:
     numpy.testing.assert_allclose(robot.target["position_meters"], position_before_resume)
     numpy.testing.assert_allclose(robot.target["orientation_matrix"], orientation_before_resume)
     for _ in range(600):
-        deliver("OPEN", [0.2 + 0.02 / robot.pose_control.movement_scale, -0.1, 0.8])
+        deliver("OPEN", [0.2 - 0.02 / robot.pose_control.movement_scale, -0.1, 0.8])
         robot.step()
     assert robot.read_pose()[0][0] > position_before_resume[0] + 0.015
     assert robot.gripper_closure is None

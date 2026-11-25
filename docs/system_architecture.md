@@ -1,10 +1,10 @@
 # System architecture and data flow
 
-Updated: 2026-11-10
+Updated: 2026-11-25
 
 ## 1. System boundary
 
-The operator uses two hands to control one simulated UR5e and one Hand-E gripper.
+Sections 1 through 9 describe teleoperation in Isaac Sim. Section 10 describes the joint display. Section 11 describes physical robot control.
 The right hand controls the position or orientation of the point between the fingertips.
 The left hand opens or closes the gripper. The operator uses the camera views to correct the movement.
 
@@ -31,7 +31,7 @@ The project does not implement data recording, policy training, or real-robot co
 
 ## 2. Components and startup
 
-The [launcher](../scripts/run_isaac_teleop.sh) starts two processes from the project directory.
+In hand control mode, the [launcher](../scripts/run_isaac_teleop.sh) starts two processes from the project directory.
 Each process uses its own Python environment. The launcher closes the other process if one process exits.
 
 | Component | Input | Function and output |
@@ -187,11 +187,11 @@ The mapping uses relative movement. It does not require an absolute camera-to-ro
 
 | Right-hand movement | OPEN: position target | FIST: orientation target |
 | --- | --- | --- |
-| Right | Increase world X | Increase yaw |
-| Away from camera | Increase world Y | Increase roll |
+| Right | Decrease world X | Increase yaw |
+| Away from camera | Decrease world Y | Increase roll |
 | Up | Increase world Z | Increase pitch |
 
-OPEN maps displacement to `[dx, dz, -dy]` with a scale of 1. The total radius from the anchor is at most 0.3 m.
+OPEN maps displacement to `[-dx, -dz, -dy]` with a scale of 2. The total radius from the anchor is at most 0.5 m.
 FIST maps displacement to roll, pitch, and yaw with `5 * [dz, -dy, dx]` in radians.
 Each increment has a limit of 80 degrees in either direction.
 The target matrix is `Rz(yaw) * Ry(pitch) * Rx(roll) * starting orientation`.
@@ -307,3 +307,110 @@ The [Isaac acceptance test](../tests/isaac_acceptance.py) uses the simulated joi
 In the recorded run, the block rose 0.154839 m. Its maximum drift during the 3 s hold was 0.00000421 m.
 The gripper lowered the block, opened, and moved away. The block stayed on the table.
 This verifies the preset sequence in simulation. It does not verify live hand-driven pick-and-place or real hardware.
+
+## 10. Read-only arm display
+
+Use `bash scripts/run_isaac_teleop.sh --mirror-joints` for the arm display.
+Start the UR driver on segbot first. Check the workstation route to segbot.
+This mode starts Isaac and a receiver on the workstation. It sends no motion commands.
+
+```mermaid
+flowchart LR
+    Driver["UR driver on segbot"] -->|"/joint_states"| Receiver["Workstation receiver"]
+    Receiver -->|"Latest valid sample"| Arm["Six simulated arm joints"]
+    Arm --> Views["Overview and wrist view"]
+```
+
+The receiver uses the ROS master at `http://10.66.171.191:11311` by default.
+Set `ROS_MASTER_URI` to select a different master.
+The receiver finds `/ur_hardware_interface` and requests a TCPROS subscription.
+It pairs each name with its angle in radians. It rejects missing names, duplicate names, invalid angles, and old or repeated time stamps.
+The receiver keeps one sample. Isaac uses the same sample for all six arm joints.
+The Hand-E display starts open. The arm display has no measurement of finger position.
+
+Read the state in the terminal. `WAITING` means that no sample is available.
+`LIVE` means that a valid sample arrived within the last 200 ms.
+At 200 ms, the next display update reports `STALE` and holds the last displayed pose.
+The timer uses the workstation clock. A new valid sample restores the live display.
+Close the window or press Ctrl+C to exit.
+
+On 2026-11-11, Isaac displayed 961 distinct samples in 10.009 s.
+The maximum readback error was 0 rad for each of the six joints at the reported precision.
+Each comparison used the measurement selected for that display update.
+The first stale update occurred at 202.30 ms. The arm held its displayed pose through 601.02 ms.
+The receiver then opened a new subscription. Isaac displayed a measurement with a later source time stamp.
+
+## 11. Physical robot control
+
+Run the ROS 1 receiver on segbot. By default, it reads the pose and prints targets. Enable each motion mode separately.
+Run the camera and the ROS 1 sender on the workstation.
+This path uses TCPROS and standard String messages with JSON data.
+
+| Topic under `/ur5e_preview/` | Sender | Data |
+| --- | --- | --- |
+| `current_pose` | segbot | Measured grasp-point pose and clock probe |
+| `clock_reply` | Workstation | Probe number and workstation wall time |
+| `right_target` | Workstation | Observation time, hand shape, target XYZ in meters, quaternion XYZW |
+| `left_target` | Workstation | Observation time and closure (0 for open, 1 for closed) |
+
+Use the MoveIt group `manipulator`. Read `get_current_pose()` for `tool0` in
+`base_footprint`. Rotate the tool offset into the base frame and add it to the
+tool position. The default offset is 0.15 m along local positive Z. This is the
+simulation value. Use `--grasp-offset X Y Z` for a measured hardware offset.
+
+The workstation uses the first right-hand sample in each mode as the start
+point. OPEN changes position. FIST changes orientation about the grasp point.
+An unknown or missing hand produces no target for that side.
+
+The receiver measures the wall-clock offset during a round trip. It uses the
+round-trip uncertainty when it checks the age of a target. Each side keeps
+its last accepted observation timestamp. Reject repeated, older and expired
+samples. Clear a target after 200 ms without a valid update for that side.
+Measure this interval with the receiver's monotonic clock. Keep the timestamp
+after a timeout to reject replayed samples.
+
+```mermaid
+flowchart LR
+    Pose["MoveIt: measured tool0 pose"] -->|Grasp point| Workstation["Workstation: hand targets"]
+    Workstation -->|Right OPEN or FIST| Plan["segbot: MoveIt Cartesian path"]
+    Plan --> Arm["scaled_pos_joint_traj_controller"]
+    Workstation -->|Left OPEN or FIST| Grip["segbot: /Robotiq2FGripperRobotOutput"]
+    Grip --> Fingers["Hand-E"]
+```
+
+For preview, run these commands on segbot.
+
+```bash
+source ~/catkin_ws/devel/setup.bash
+python -Bu ~/ur5e-vision-teleop/robot/ros1_executor.py
+```
+
+For motion, stop the preview receiver. Run the following command in the same terminal.
+
+```bash
+python -Bu ~/ur5e-vision-teleop/robot/ros1_executor.py --enable-open --enable-fist --enable-gripper
+```
+
+OPEN retains the starting orientation. Use `--open-step-mm` to set the maximum translation per path. The default is 5 mm.
+FIST retains the starting grasp point. Move the fist away, up, or right to change roll, pitch, or yaw.
+The workstation uses 7.5 rad/m for the physical arm. A 5 cm movement along one axis requests 21.5 degrees.
+Each axis has an 80-degree target limit. Each FIST path covers at most 5 degrees.
+MoveIt sets the path timing. The velocity and acceleration factors are both 1.0.
+The receiver rejects the complete path if any joint moves more than 0.30 rad from its path start.
+A right-hand timeout cancels the active arm goal. A left-hand timeout clears the stored closure request.
+The Hand-E receives no stop command on timeout.
+
+On the workstation, activate the project environment. For a new environment,
+install the ROS 1 Python client and standard messages from the ROS Python
+wheel index (`rospy==1.15.11` and `std-msgs==0.5.13.post0`).
+The sender uses the segbot master by default. It selects the local IP address from the route to that master.
+
+```bash
+conda activate ur5e-vision-teleop
+python -m vision_teleop.ur5e_teleop
+```
+
+On 2026-11-24, segbot received all four targets from the workstation camera.
+With the other hand active, the left target expired after 200.746 ms. The right
+target expired after 200.695 ms. Both receivers rejected duplicate, out-of-order
+and delayed samples. Each receiver accepted a fresh sample after the timeout.

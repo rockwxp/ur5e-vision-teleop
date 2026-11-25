@@ -93,7 +93,7 @@ def test_mode_switch_and_input_recovery_anchor_actual_pose():
     first = update(observation())
     numpy.testing.assert_allclose(first["position_meters"], position)
     moved = update(observation(position=[0.01, 0, 0.6]))
-    numpy.testing.assert_allclose(moved["position_meters"], position + [0.05, 0, 0])
+    numpy.testing.assert_allclose(moved["position_meters"], position + [-0.05, 0, 0])
     position += [0.02, 0.01, 0.0]
     first = update(observation("FIST"))
     numpy.testing.assert_allclose(first["orientation_matrix"], orientation)
@@ -115,14 +115,14 @@ def test_workspace_limit_does_not_clear_input_anchor():
     orientation = numpy.eye(3)
     control.update(observation()["hand_positions"], position, orientation)
     limited = control.update(
-        observation(position=[0.1, 0, 0.6])["hand_positions"], position, orientation
+        observation(position=[0.2, 0, 0.6])["hand_positions"], position, orientation
     )
-    numpy.testing.assert_allclose(limited["position_meters"], position + [0.3, 0, 0])
+    numpy.testing.assert_allclose(limited["position_meters"], position + [-0.5, 0, 0])
     assert control.current_mode == "OPEN"
     returned = control.update(
         observation(position=[0.01, 0, 0.6])["hand_positions"], position, orientation
     )
-    numpy.testing.assert_allclose(returned["position_meters"], position + [0.05, 0, 0])
+    numpy.testing.assert_allclose(returned["position_meters"], position + [-0.05, 0, 0])
 
 
 def test_sender_skips_unknown_frames(monkeypatch):

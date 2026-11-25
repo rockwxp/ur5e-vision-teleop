@@ -6,7 +6,7 @@ Updated: 2026-10-24
 
 Use a RealSense camera to control a UR5e in Isaac Sim 6.2.
 The system supports right-hand pose control and left-hand gripper control.
-Data collection, training, and real-hardware deployment are not implemented.
+For physical robot operation, see [physical robot control](system_architecture.md#11-physical-robot-control).
 Keep this handbook as the main design and operation document.
 Keep system diagrams in [System Architecture and Flow Diagrams](system_architecture.md).
 Use English in project files. Keep instructions short and explicit.
@@ -117,11 +117,11 @@ Subsequent input in the same mode uses the same starting pose.
 
 | Right hand | Hand movement | Robot target |
 | --- | --- | --- |
-| OPEN | Right / away / up | Positive X / Y / Z |
+| OPEN | Right / away / up | Negative X / negative Y / positive Z |
 | FIST | Away / up / right | Positive roll / pitch / yaw |
 
-OPEN uses a displacement scale of 1 and retains the starting orientation.
-The target displacement is limited to a 0.3 m radius from the starting position.
+OPEN uses a displacement scale of 2 and retains the starting orientation.
+The target displacement is limited to a 0.5 m radius from the starting position.
 At the limit, the target stays on the boundary. The anchor is not discarded.
 Moving the hand back into range restores the corresponding target.
 FIST uses 5 rad/m, with each rotation increment limited to 80 degrees.
@@ -431,7 +431,7 @@ The arm stores six actual joint positions. The gripper stores two actual joint p
 A stopped gripper has no closure target; it keeps individual finger hold positions.
 Position hold is not a guarantee of constant grip force or resistance to slip.
 No network heartbeat, UNKNOWN message, or extra thread is added.
-The movement scale is 1, as set by the operator.
+The movement scale was 1 during this test.
 
 Timeout verification results:
 - Ten message and logic tests pass, including the exact 200 ms boundary.

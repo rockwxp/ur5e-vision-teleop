@@ -6,7 +6,8 @@ The left hand opens the Hand-E with OPEN and closes it with FIST.
 Each hand has an independent 200 ms input timeout that holds actual joint positions.
 The scene includes a wrist camera and a physical pick object. Automated grasp, lift, hold,
 and release checks pass. Live hand-driven pick-and-place remains an operator acceptance step.
-Data collection, training, and real-hardware control are not implemented.
+For the physical UR5e, the workstation sends hand targets to segbot through ROS 1.
+See [physical robot control](docs/system_architecture.md#11-physical-robot-control) for startup and settings.
 
 See the [development handbook](docs/development_handbook.md) for the architecture, launch command, and tests.
 

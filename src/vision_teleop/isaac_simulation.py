@@ -482,6 +482,28 @@ class IsaacRobot:
         if self.pose_control.current_mode != previous_mode:
             self.reset_controller = True
 
+    def mirror_step(self, sample, now_ns):
+        """Display the last fresh arm measurement. Advance only the simulated scene."""
+        from isaacsim.core.utils.types import ArticulationAction
+
+        if sample is None:
+            status = "WAITING"
+        elif now_ns - sample.received_at_ns >= INPUT_TIMEOUT_NANOSECONDS:
+            status = "STALE"
+        else:
+            status = "LIVE"
+            self.hold_positions = numpy.asarray(sample.angles)
+
+        positions = self.hold_positions
+        zeros = numpy.zeros(6)
+        self.robot.apply_action(ArticulationAction(
+            joint_positions=positions, joint_velocities=zeros, joint_indices=self.indices
+        ))
+        self.world.step(render=False)
+        self.robot.set_joint_positions(positions, joint_indices=self.indices)
+        self.robot.set_joint_velocities(zeros, joint_indices=self.indices)
+        return status
+
     def step(self, render=False):
         from isaacsim.core.utils.types import ArticulationAction
 
@@ -536,7 +558,10 @@ def main():
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--steps", type=int, default=None)
     parser.add_argument("--measure-latency", action="store_true")
+    parser.add_argument("--mirror-joints", action="store_true", help="Display measured UR5e joints.")
     arguments = parser.parse_args()
+    if arguments.mirror_joints and arguments.measure_latency:
+        parser.error("--measure-latency requires hand input")
     if arguments.steps is not None and arguments.steps <= 0:
         parser.error("--steps must be positive")
     from isaacsim import SimulationApp
@@ -562,8 +587,13 @@ def main():
         if not arguments.headless:
             robot.show_wrist_camera()
         robot.measure_latency = arguments.measure_latency
-        receiver = HandReceiver(measure_latency=arguments.measure_latency)
-        print("UR5e ready. Subscribed to hand observations at tcp://127.0.0.1:8765.", flush=True)
+        if arguments.mirror_joints:
+            from vision_teleop.robot_state_stream import RobotStateReceiver
+
+            receiver = RobotStateReceiver(JOINT_NAMES)
+        else:
+            receiver = HandReceiver(measure_latency=arguments.measure_latency)
+            print("UR5e ready. Subscribed to hand observations at tcp://127.0.0.1:8765.", flush=True)
         steps = 0
         previous_mode = None
         next_step = time.monotonic()
@@ -581,11 +611,15 @@ def main():
                 continue
             if started - next_step > 0.1:
                 next_step = started
-            observation = receiver.receive()
-            if observation is not None:
-                robot.accept_observation(observation)
-            step_started_at = time.monotonic_ns() if arguments.measure_latency else None
-            robot.step(render=False)
+            if arguments.mirror_joints:
+                mode = robot.mirror_step(receiver.latest, time.monotonic_ns())
+            else:
+                observation = receiver.receive()
+                if observation is not None:
+                    robot.accept_observation(observation)
+                step_started_at = time.monotonic_ns() if arguments.measure_latency else None
+                robot.step(render=False)
+                mode = "NO INPUT" if robot.target is None else robot.target["mode"]
             if arguments.measure_latency:
                 samples["control_step"].append(time.monotonic_ns() - step_started_at)
                 if observation is not None and "published_at_ns" in observation:
@@ -611,7 +645,6 @@ def main():
                 if arguments.measure_latency:
                     samples["render"].append(time.monotonic_ns() - render_started_at)
                 next_render = time.monotonic() + 1 / 30
-            mode = "NO INPUT" if robot.target is None else robot.target["mode"]
             if mode != previous_mode:
                 print("mode:", mode, flush=True)
                 previous_mode = mode
