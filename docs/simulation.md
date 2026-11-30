@@ -19,7 +19,7 @@ The Isaac venv needs ZeroMQ once: `uv pip install --python ~/.local/share/isaac/
 | Link | ZeroMQ `tcp://127.0.0.1:8765` (`hand_stream.py`) | ROS 1 topics (`real_robot.py`) |
 | Arm motion | cuMotion RMPflow toward the target | `arm_servo.py` streaming servo |
 | OPEN scale | 1 | 1 |
-| FIST gain | 5 rad/m | 7.5 rad/m |
+| FIST gain | 5 rad/m | 3.5 rad/m |
 | Timeout | Hold actual joints after 200 ms | Ramp to rest after 200 ms |
 
 The scene has a table (fixed RMPflow obstacle), a 0.05 kg block, the Hand-E on the wrist

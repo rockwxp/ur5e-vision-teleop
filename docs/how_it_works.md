@@ -37,10 +37,10 @@ robot never jumps. A new anchor is taken when the shape changes or after a 200 m
 | Shape | Hand movement (camera dx, dy, dz) | Target change |
 | --- | --- | --- |
 | OPEN | `1 × [−dx, −dz, −dy]` | Position. At most 0.5 m from the anchor. Orientation fixed |
-| FIST | `7.5 rad/m × [dz, −dy, dx]` = roll, pitch, yaw | Orientation. Each angle at most 80°. Position fixed |
+| FIST | `3.5 rad/m × [dz, −dy, dx]` = roll, pitch, yaw | Orientation. Each angle at most 80°. Position fixed |
 
 Example: an open hand moved 1 cm right moves the grasp point 1 cm along −X. A fist moved
-1 cm right asks for 4.3° of yaw. You do not need to turn your wrist.
+1 cm right asks for 2.0° of yaw. You do not need to turn your wrist.
 
 The **grasp point** is 0.15 m along tool0 +Z, between the fingertips (`--grasp-offset`).
 

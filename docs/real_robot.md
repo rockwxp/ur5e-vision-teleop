@@ -96,7 +96,7 @@ above; no code change is needed.
 | --- | --- | --- | --- |
 | `movement_scale` | `src/vision_teleop/pose_control.py` | 1 | OPEN: robot meters per hand meter. Also used by the simulation |
 | `maximum_displacement_meters` | `src/vision_teleop/pose_control.py` | 0.5 m | OPEN: farthest target from the anchor |
-| `FIST_GAIN` | `src/vision_teleop/real_robot.py` | 7.5 rad/m | FIST: rotation per hand meter (1 cm → 4.3°) |
+| `FIST_GAIN` | `src/vision_teleop/real_robot.py` | 3.5 rad/m | FIST: rotation per hand meter (1 cm → 2.0°) |
 | `maximum_angle_radians` | `calculate_orientation_target` in `pose_control.py` | 80° | FIST: largest angle per axis |
 | `PalmFilter(...)` | `src/vision_teleop/smoothing.py` | `min_cutoff_hz=1.5`, `beta=10`, `max_jump_meters=0.08` | Palm smoothing. Lower `min_cutoff_hz`: less jitter at rest. Lower `beta`: smoother but more lag |
 | `gain`, `angular_gain` | `GraspServo` in `robot/servo_math.py` | 4.0 1/s | Speed per unit of error before the limits apply |
