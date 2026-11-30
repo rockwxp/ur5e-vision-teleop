@@ -9,7 +9,7 @@ class RightHandPoseControl:
     def __init__(self, rotation_gain_radians_per_meter: float = 5.0) -> None:
         """Set movement limits and clear starting positions."""
         self.rotation_gain_radians_per_meter = rotation_gain_radians_per_meter
-        self.movement_scale = 2
+        self.movement_scale = 1
         self.maximum_displacement_meters = 0.5
 
         self.hand_start_position = None

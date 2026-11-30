@@ -1,4 +1,7 @@
-"""Detect two hands and show their landmarks."""
+"""Find hands with MediaPipe, classify OPEN or FIST, and measure the palm in 3D.
+
+    python -m vision_teleop.hands      # live preview; press q to stop
+"""
 
 import argparse
 from pathlib import Path
@@ -10,529 +13,192 @@ from mediapipe.tasks.python import BaseOptions, vision
 
 from vision_teleop.camera import capture_frames, pixel_to_point
 
-HAND_CONNECTIONS = (
-    (0, 1),
-    (1, 2),
-    (2, 3),
-    (3, 4),
-    (0, 5),
-    (5, 6),
-    (6, 7),
-    (7, 8),
-    (5, 9),
-    (9, 10),
-    (10, 11),
-    (11, 12),
-    (9, 13),
-    (13, 14),
-    (14, 15),
-    (15, 16),
-    (13, 17),
-    (0, 17),
-    (17, 18),
-    (18, 19),
-    (19, 20),
-)
+MODEL_PATH = Path(__file__).resolve().parents[2] / "models/hand_landmarker.task"
 
-STRAIGHT_FINGER_MINIMUM_ANGLE_DEGREES = 130.0
-BENT_FINGER_MAXIMUM_ANGLE_DEGREES = 110.0
+# MediaPipe landmark indices.
+WRIST = 0
+FINGERS = ((5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))  # Thumb unused.
+PALM = (0, 5, 9, 13, 17)
+BONES = ((0, 1), (1, 2), (2, 3), (3, 4), (0, 5), (5, 6), (6, 7), (7, 8), (5, 9), (9, 10),
+         (10, 11), (11, 12), (9, 13), (13, 14), (14, 15), (15, 16), (13, 17), (0, 17),
+         (17, 18), (18, 19), (19, 20))
 
+OPEN_MIN_ANGLE = 130.0  # Degrees. Every finger joint at least this straight -> OPEN.
+FIST_MAX_ANGLE = 110.0  # Degrees. Each finger has a joint at least this bent -> FIST.
+WHITE = (255, 255, 255)
+
+
+# ----- Hand selection: which hands become robot input -----
 
 def select_control_hand(hand_positions):
-    """Return one valid right hand, or no control input."""
-    right_hands = [hand for hand in hand_positions if hand["hand_label"] == "Right"]
-    if len(right_hands) != 1:
+    """Return the one right hand with OPEN or FIST and a valid 3D position, else None."""
+    right = [hand for hand in hand_positions if hand["hand_label"] == "Right"]
+    if len(right) != 1 or right[0]["hand_shape"] not in ("OPEN", "FIST"):
         return None
-    hand = right_hands[0]
-    if hand["hand_shape"] not in ("OPEN", "FIST"):
+    if right[0]["camera_position_meters"] is None:
         return None
-    position = hand["camera_position_meters"]
-    if position is None:
-        return None
-    position = numpy.asarray(position, dtype=float)
+    position = numpy.asarray(right[0]["camera_position_meters"], dtype=float)
     if position.shape != (3,) or not numpy.isfinite(position).all():
         return None
-    return {
-        "hand_label": "Right",
-        "hand_shape": hand["hand_shape"],
-        "camera_position_meters": position.tolist(),
-    }
+    return {"hand_label": "Right", "hand_shape": right[0]["hand_shape"],
+            "camera_position_meters": position.tolist()}
 
 
 def select_gripper_closure(hand_positions):
-    """Return a closure target for one valid left hand."""
-    left_hands = [hand for hand in hand_positions if hand["hand_label"] == "Left"]
-    if len(left_hands) != 1:
+    """Return 0.0 (open) or 1.0 (close) from the one left hand, else None. No depth needed."""
+    left = [hand for hand in hand_positions if hand["hand_label"] == "Left"]
+    if len(left) != 1:
         return None
-    shape = left_hands[0]["hand_shape"]
-    if shape == "OPEN":
-        return 0.0
-    if shape == "FIST":
-        return 1.0
-    return None
+    return {"OPEN": 0.0, "FIST": 1.0}.get(left[0]["hand_shape"])
 
 
-def calculate_joint_angle(
-    first_point,
-    joint_point,
-    last_point,
-) -> float | None:
-    """Calculate the angle at the middle point in degrees."""
-    first_position = numpy.asarray(first_point, dtype=float)
-    joint_position = numpy.asarray(joint_point, dtype=float)
-    last_position = numpy.asarray(last_point, dtype=float)
+# ----- Hand shape and palm position -----
 
-    first_direction = first_position - joint_position
-    last_direction = last_position - joint_position
-
-    if not numpy.isfinite(first_direction).all():
+def calculate_joint_angle(first, joint, last) -> float | None:
+    """Return the angle at joint in degrees, or None for a degenerate input."""
+    a = numpy.asarray(first, float) - numpy.asarray(joint, float)
+    b = numpy.asarray(last, float) - numpy.asarray(joint, float)
+    lengths = numpy.linalg.norm(a) * numpy.linalg.norm(b)
+    if not numpy.isfinite(lengths) or lengths == 0.0:
         return None
-
-    if not numpy.isfinite(last_direction).all():
-        return None
-
-    first_length = float(numpy.linalg.norm(first_direction))
-    last_length = float(numpy.linalg.norm(last_direction))
-
-    if first_length == 0.0 or last_length == 0.0:
-        return None
-
-    first_unit_direction = first_direction / first_length
-    last_unit_direction = last_direction / last_length
-
-    angle_cosine = float(numpy.dot(first_unit_direction, last_unit_direction))
-    angle_cosine = numpy.clip(angle_cosine, -1.0, 1.0)
-    angle_degrees = numpy.degrees(numpy.arccos(angle_cosine))
-
-    return float(angle_degrees)
+    return float(numpy.degrees(numpy.arccos(numpy.clip(a.dot(b) / lengths, -1.0, 1.0))))
 
 
-def classify_hand_shape(hand_world_landmarks) -> str:
-    """Classify four long fingers without using the thumb."""
-    if len(hand_world_landmarks) != 21:
+def classify_hand_shape(world_landmarks) -> str:
+    """Return OPEN, FIST or UNKNOWN from the four long fingers."""
+    if len(world_landmarks) != 21:
         return "UNKNOWN"
-
-    finger_landmark_groups = (
-        (5, 6, 7, 8),
-        (9, 10, 11, 12),
-        (13, 14, 15, 16),
-        (17, 18, 19, 20),
-    )
-
-    all_fingers_straight = True
-    all_fingers_bent = True
-
-    for finger_landmark_indices in finger_landmark_groups:
-        finger_positions = []
-
-        for landmark_index in finger_landmark_indices:
-            landmark = hand_world_landmarks[landmark_index]
-            finger_positions.append((landmark.x, landmark.y, landmark.z))
-
-        first_joint_angle = calculate_joint_angle(
-            finger_positions[0],
-            finger_positions[1],
-            finger_positions[2],
-        )
-        second_joint_angle = calculate_joint_angle(
-            finger_positions[1],
-            finger_positions[2],
-            finger_positions[3],
-        )
-
-        if first_joint_angle is None or second_joint_angle is None:
+    straight = bent = True
+    for finger in FINGERS:
+        points = [(world_landmarks[i].x, world_landmarks[i].y, world_landmarks[i].z)
+                  for i in finger]
+        angles = (calculate_joint_angle(*points[0:3]), calculate_joint_angle(*points[1:4]))
+        if None in angles:
             return "UNKNOWN"
-
-        if (
-            first_joint_angle < STRAIGHT_FINGER_MINIMUM_ANGLE_DEGREES
-            or second_joint_angle < STRAIGHT_FINGER_MINIMUM_ANGLE_DEGREES
-        ):
-            all_fingers_straight = False
-
-        if (
-            first_joint_angle > BENT_FINGER_MAXIMUM_ANGLE_DEGREES
-            and second_joint_angle > BENT_FINGER_MAXIMUM_ANGLE_DEGREES
-        ):
-            all_fingers_bent = False
-
-    if all_fingers_straight:
-        return "OPEN"
-
-    if all_fingers_bent:
-        return "FIST"
-
-    return "UNKNOWN"
+        straight = straight and min(angles) >= OPEN_MIN_ANGLE
+        bent = bent and min(angles) <= FIST_MAX_ANGLE
+    return "OPEN" if straight else "FIST" if bent else "UNKNOWN"
 
 
-def calculate_palm_position(
-    hand_landmarks,
-    depth_meters: numpy.ndarray,
-    camera_intrinsics,
-) -> dict[str, object]:
-    """Calculate a palm sample pixel and its camera position."""
-    palm_landmark_indices = (0, 5, 9, 13, 17)
-    horizontal_position_sum = 0.0
-    vertical_position_sum = 0.0
-
-    for landmark_index in palm_landmark_indices:
-        landmark = hand_landmarks[landmark_index]
-        horizontal_position_sum += landmark.x
-        vertical_position_sum += landmark.y
-
-    landmark_count = len(palm_landmark_indices)
-    palm_horizontal_position = horizontal_position_sum / landmark_count
-    palm_vertical_position = vertical_position_sum / landmark_count
-
-    palm_position = {
-        "pixel_position": None,
-        "camera_position_meters": None,
-    }
-
-    if not numpy.isfinite(palm_horizontal_position):
-        return palm_position
-
-    if not numpy.isfinite(palm_vertical_position):
-        return palm_position
-
-    if not 0.0 <= palm_horizontal_position < 1.0:
-        return palm_position
-
-    if not 0.0 <= palm_vertical_position < 1.0:
-        return palm_position
-
-    image_height = depth_meters.shape[0]
-    image_width = depth_meters.shape[1]
-    pixel_x = int(palm_horizontal_position * image_width)
-    pixel_y = int(palm_vertical_position * image_height)
-
-    palm_position["pixel_position"] = (pixel_x, pixel_y)
-    palm_position["camera_position_meters"] = pixel_to_point(
-        depth_meters,
-        camera_intrinsics,
-        pixel_x,
-        pixel_y,
-        depth_window_radius=2,
-    )
-
-    return palm_position
+def calculate_palm_position(image_landmarks, depth_m, intrinsics) -> dict[str, object]:
+    """Average the wrist and finger bases, then read RealSense depth at that pixel."""
+    u = sum(image_landmarks[i].x for i in PALM) / len(PALM)
+    v = sum(image_landmarks[i].y for i in PALM) / len(PALM)
+    if not (numpy.isfinite(u) and numpy.isfinite(v) and 0.0 <= u < 1.0 and 0.0 <= v < 1.0):
+        return {"pixel_position": None, "camera_position_meters": None}
+    height, width = depth_m.shape
+    x, y = int(u * width), int(v * height)
+    return {"pixel_position": (x, y),
+            "camera_position_meters": pixel_to_point(depth_m, intrinsics, x, y,
+                                                     depth_window_radius=2)}
 
 
-def draw_hands(
-    color_image: numpy.ndarray,
-    detection_result: vision.HandLandmarkerResult,
-    hand_positions: list[dict[str, object]],
-) -> numpy.ndarray:
-    """Draw detected hands on a copy of the color image."""
-    display_image = color_image.copy()
-    image_height = display_image.shape[0]
-    image_width = display_image.shape[1]
-    hand_count = len(detection_result.hand_landmarks)
+# ----- Preview drawing -----
 
-    cv2.putText(
-        display_image,
-        f"Hands: {hand_count}",
-        (10, 25),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.7,
-        (255, 255, 255),
-        2,
-    )
-
-    for hand_landmarks in detection_result.hand_landmarks:
-        pixel_positions = []
-
-        for landmark in hand_landmarks:
-            pixel_x = int(landmark.x * image_width)
-            pixel_y = int(landmark.y * image_height)
-            pixel_positions.append((pixel_x, pixel_y))
-
-        for start_index, end_index in HAND_CONNECTIONS:
-            start_position = pixel_positions[start_index]
-            end_position = pixel_positions[end_index]
-
-            cv2.line(
-                display_image,
-                start_position,
-                end_position,
-                (0, 255, 0),
-                2,
-            )
-
-        for pixel_position in pixel_positions:
-            cv2.circle(
-                display_image,
-                pixel_position,
-                3,
-                (255, 255, 0),
-                -1,
-            )
-
-    for hand_index, hand_categories in enumerate(detection_result.handedness):
-        if not hand_categories:
-            continue
-
-        hand_category = hand_categories[0]
-        hand_number = hand_index + 1
-        label_text = f"Hand {hand_number}: {hand_category.category_name} {hand_category.score:.2f}"
-        text_position = (10, 50 + hand_index * 25)
-
-        cv2.putText(
-            display_image,
-            label_text,
-            text_position,
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.6,
-            (255, 255, 255),
-            2,
-        )
-
-    for hand_index, palm_position in enumerate(hand_positions):
-        pixel_position = palm_position["pixel_position"]
-        camera_position = palm_position["camera_position_meters"]
-        hand_label = palm_position["hand_label"]
-        hand_shape = palm_position["hand_shape"]
-
-        text_position = (10, 110 + hand_index * 100)
-
-        if pixel_position is not None:
-            cv2.circle(
-                display_image,
-                pixel_position,
-                7,
-                (255, 255, 255),
-                2,
-            )
-
-        if camera_position is None:
-            position_lines = [
-                f"{hand_label}: {hand_shape}",
-                "Depth unavailable",
-            ]
+def draw_hands(color_image, detection_result, hand_positions) -> numpy.ndarray:
+    """Draw landmarks, labels, palm positions and the right-hand status on a copy."""
+    image = color_image.copy()
+    height, width = image.shape[:2]
+    cv2.putText(image, f"Hands: {len(detection_result.hand_landmarks)}", (10, 25),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, WHITE, 2)
+    for landmarks in detection_result.hand_landmarks:
+        pixels = [(int(point.x * width), int(point.y * height)) for point in landmarks]
+        for start, end in BONES:
+            cv2.line(image, pixels[start], pixels[end], (0, 255, 0), 2)
+        for pixel in pixels:
+            cv2.circle(image, pixel, 3, (255, 255, 0), -1)
+    for index, categories in enumerate(detection_result.handedness):
+        if categories:
+            text = f"Hand {index + 1}: {categories[0].category_name} {categories[0].score:.2f}"
+            cv2.putText(image, text, (10, 50 + index * 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                        WHITE, 2)
+    for index, hand in enumerate(hand_positions):
+        lines = [f"{hand['hand_label']}: {hand['hand_shape']}"]
+        position = hand["camera_position_meters"]
+        if position is None:
+            lines.append("Depth unavailable")
         else:
-            position_x = camera_position[0]
-            position_y = camera_position[1]
-            position_z = camera_position[2]
+            lines += [f"{axis}={value:.3f} m" for axis, value in zip("XYZ", position)]
+        x, y = 10, 110 + index * 100
+        if hand["pixel_position"] is not None:
+            cv2.circle(image, hand["pixel_position"], 7, WHITE, 2)
+            x, y = hand["pixel_position"][0] + 10, hand["pixel_position"][1] + 25
+        # Keep the text block inside the image.
+        x = max(5, min(x, width - 90))
+        y = max(15, min(y, height - 10 - 16 * len(lines)))
+        for line in lines:
+            cv2.putText(image, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.35, WHITE, 1)
+            y += 16
+    control = select_control_hand(hand_positions)
+    status = {None: "INACTIVE | No arm update", "OPEN": "OPEN | Position",
+              "FIST": "FIST | Orientation"}[control and control["hand_shape"]]
+    cv2.putText(image, "Right control: " + status, (10, height - 15),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, WHITE, 1)
+    return image
 
-            position_lines = [
-                f"{hand_label}: {hand_shape}",
-                f"X={position_x:.3f} m",
-                f"Y={position_y:.3f} m",
-                f"Z={position_z:.3f} m",
-            ]
 
-        following_font_scale = 0.35
-        following_line_spacing = 16
-        maximum_text_width = 0
-        maximum_text_height = 0
-        maximum_baseline = 0
-
-        for text in position_lines:
-            text_size, baseline = cv2.getTextSize(
-                text,
-                cv2.FONT_HERSHEY_SIMPLEX,
-                following_font_scale,
-                1,
-            )
-            maximum_text_width = max(maximum_text_width, text_size[0])
-            maximum_text_height = max(maximum_text_height, text_size[1])
-            maximum_baseline = max(maximum_baseline, baseline)
-
-        text_x, text_y = text_position
-
-        if pixel_position is not None:
-            pixel_x, pixel_y = pixel_position
-            text_x = pixel_x + 10
-            text_y = pixel_y + 25
-
-            if text_x + maximum_text_width > image_width - 5:
-                text_x = pixel_x - maximum_text_width - 10
-
-        maximum_text_x = max(5, image_width - maximum_text_width - 5)
-        text_x = max(5, min(text_x, maximum_text_x))
-
-        remaining_lines_height = (len(position_lines) - 1) * following_line_spacing
-        minimum_text_y = maximum_text_height + 5
-        maximum_text_y = image_height - 5 - maximum_baseline - remaining_lines_height
-        text_y = max(minimum_text_y, min(text_y, maximum_text_y))
-        for text in position_lines:
-            cv2.putText(
-                display_image,
-                text,
-                (text_x, text_y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                following_font_scale,
-                (255, 255, 255),
-                1,
-            )
-            text_y += following_line_spacing
-    control_hand = select_control_hand(hand_positions)
-    if control_hand is None:
-        status = "Right control: INACTIVE | No arm update"
-    elif control_hand["hand_shape"] == "OPEN":
-        status = "Right control: OPEN | Position"
-    else:
-        status = "Right control: FIST | Orientation"
-    cv2.putText(
-        display_image,
-        status,
-        (10, image_height - 15),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.5,
-        (255, 255, 255),
-        1,
-    )
-    return display_image
-
+# ----- Tracker -----
 
 class HandTracker:
-    """Load and use one hand detector."""
+    """Run the MediaPipe hand model on camera frames."""
 
-    def __init__(self, model_path: str) -> None:
-        """Load the model and create the hand detector."""
-        model_file = Path(model_path)
-
-        if not model_file.is_file():
+    def __init__(self, model_path=MODEL_PATH) -> None:
+        if not Path(model_path).is_file():
             raise FileNotFoundError(f"Model file not found: {model_path}")
-
-        model_options = BaseOptions(
-            model_asset_path=str(model_file),
-            delegate=BaseOptions.Delegate.CPU,
-        )
-
-        detection_options = vision.HandLandmarkerOptions(
-            base_options=model_options,
+        options = vision.HandLandmarkerOptions(
+            base_options=BaseOptions(model_asset_path=str(model_path),
+                                     delegate=BaseOptions.Delegate.CPU),
             running_mode=vision.RunningMode.VIDEO,
             num_hands=2,
         )
-
-        self.hand_detector = vision.HandLandmarker.create_from_options(detection_options)
-        self.previous_timestamp_milliseconds = -1
-        self.latest_received_at_nanoseconds: int | None = None
-        self.latest_detection_result: vision.HandLandmarkerResult | None = None
+        self.hand_detector = vision.HandLandmarker.create_from_options(options)
+        self.previous_timestamp_ms = -1
+        self.latest_detection_result = None
         self.latest_hand_positions: list[dict[str, object]] = []
 
     def close(self) -> None:
-        """Close the hand detector."""
         self.hand_detector.close()
 
-    def detect_frame(self, frame: dict[str, object]) -> None:
-        """Find hands and save their positions before drawing."""
-        color_image = frame["rgb"]
-        received_at_nanoseconds = frame["received_at_ns"]
-        timestamp_milliseconds = received_at_nanoseconds // 1_000_000
-
-        if timestamp_milliseconds <= self.previous_timestamp_milliseconds:
+    def detect_frame(self, frame) -> None:
+        """Detect hands. Each result has hand_label, hand_shape, pixel and camera position."""
+        timestamp_ms = frame["received_at_ns"] // 1_000_000
+        if timestamp_ms <= self.previous_timestamp_ms:
             raise ValueError("Frame timestamps must increase in milliseconds.")
+        image = mediapipe.Image(image_format=mediapipe.ImageFormat.SRGB, data=frame["rgb"])
+        result = self.hand_detector.detect_for_video(image, timestamp_ms)
+        self.previous_timestamp_ms = timestamp_ms
+        hands = []
+        for index, landmarks in enumerate(result.hand_landmarks):
+            hand = calculate_palm_position(landmarks, frame["depth_m"], frame["intrinsics"])
+            hand["hand_shape"] = "UNKNOWN"
+            if index < len(result.hand_world_landmarks):
+                hand["hand_shape"] = classify_hand_shape(result.hand_world_landmarks[index])
+            categories = result.handedness[index]
+            hand["hand_label"] = categories[0].category_name if categories else "Unknown"
+            hand["hand_label_score"] = categories[0].score if categories else None
+            hands.append(hand)
+        self.latest_detection_result = result
+        self.latest_hand_positions = hands
 
-        model_input_image = mediapipe.Image(
-            image_format=mediapipe.ImageFormat.SRGB,
-            data=color_image,
-        )
-
-        detection_result = self.hand_detector.detect_for_video(
-            model_input_image,
-            timestamp_milliseconds,
-        )
-
-        self.previous_timestamp_milliseconds = timestamp_milliseconds
-        self.latest_received_at_nanoseconds = received_at_nanoseconds
-        self.latest_detection_result = detection_result
-        hand_positions = []
-
-        for hand_index, hand_landmarks in enumerate(detection_result.hand_landmarks):
-            palm_position = calculate_palm_position(
-                hand_landmarks,
-                frame["depth_m"],
-                frame["intrinsics"],
-            )
-            palm_position["hand_shape"] = "UNKNOWN"
-
-            if hand_index < len(detection_result.hand_world_landmarks):
-                hand_world_landmarks = detection_result.hand_world_landmarks[hand_index]
-                palm_position["hand_shape"] = classify_hand_shape(hand_world_landmarks)
-
-            palm_position["hand_label"] = "Unknown"
-            palm_position["hand_label_score"] = None
-
-            hand_categories = detection_result.handedness[hand_index]
-
-            if hand_categories:
-                hand_category = hand_categories[0]
-                palm_position["hand_label"] = hand_category.category_name
-                palm_position["hand_label_score"] = hand_category.score
-
-            hand_positions.append(palm_position)
-
-        self.latest_hand_positions = hand_positions
-
-    def draw_frame(self, frame: dict[str, object]) -> numpy.ndarray:
-        """Draw the saved hand result on the input image."""
+    def draw_frame(self, frame) -> numpy.ndarray:
         return draw_hands(frame["rgb"], self.latest_detection_result, self.latest_hand_positions)
 
-    def process_frame(self, frame: dict[str, object]) -> numpy.ndarray:
-        """Detect hands, then draw them for standalone preview."""
+    def process_frame(self, frame) -> numpy.ndarray:
         self.detect_frame(frame)
         return self.draw_frame(frame)
 
 
 def main() -> int:
-    """Read camera images and report the last hand detection result."""
-    argument_parser = argparse.ArgumentParser(description="Find hands in RealSense color images.")
-    argument_parser.add_argument(
-        "--capture",
-        type=int,
-        default=None,
-        help="Maximum number of RGB-D frame sets to read.",
-    )
-    argument_parser.add_argument(
-        "--model",
-        default="models/hand_landmarker.task",
-        help="Path to the hand landmarker model.",
-    )
-    arguments = argument_parser.parse_args()
-
-    if arguments.capture is not None and arguments.capture <= 0:
-        argument_parser.error("--capture must be positive.")
-
+    parser = argparse.ArgumentParser(description="Show hand detection on the RealSense image.")
+    parser.add_argument("--capture", type=int, help="Stop after this many frames.")
+    parser.add_argument("--model", default=str(MODEL_PATH), help="Hand landmarker model.")
+    args = parser.parse_args()
+    tracker = HandTracker(args.model)
     try:
-        hand_tracker = HandTracker(arguments.model)
-
-        try:
-            camera_report = capture_frames(
-                frame_count=arguments.capture,
-                preview=True,
-                frame_processor=hand_tracker.process_frame,
-            )
-        finally:
-            hand_tracker.close()
-
-    except (OSError, RuntimeError, ValueError, cv2.error) as error:
-        print(f"Hand detection failed: {error}")
-        return 1
-
-    print("frames_received:", camera_report["frames_received"])
-    print("camera_stopped:", camera_report["camera_stopped"])
-    print("hand_tracker_closed:", True)
-
-    detection_result = hand_tracker.latest_detection_result
-
-    if detection_result is not None:
-        print("hands_detected:", len(detection_result.hand_landmarks))
-
-        for hand_index, hand_landmarks in enumerate(
-            detection_result.hand_landmarks,
-            start=1,
-        ):
-            print("hand:", hand_index)
-            print("landmark_count:", len(hand_landmarks))
-
-            hand_categories = detection_result.handedness[hand_index - 1]
-
-            if hand_categories:
-                hand_category = hand_categories[0]
-                print("hand_label:", hand_category.category_name)
-                print("hand_label_score:", hand_category.score)
-
+        report = capture_frames(args.capture, preview=True, frame_processor=tracker.process_frame)
+    finally:
+        tracker.close()
+    print("frames_received:", report["frames_received"])
     return 0
 
 

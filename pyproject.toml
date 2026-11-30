@@ -36,9 +36,14 @@ namespaces = false
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+src = ["src", "robot"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"robot/*" = ["UP"]  # Runs on segbot with Python 2.7.
+"tests/isaac_acceptance.py" = ["E402", "I001"]  # Isaac must start before its imports.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

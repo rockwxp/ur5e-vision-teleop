@@ -558,7 +558,9 @@ def main():
     parser.add_argument("--headless", action="store_true")
     parser.add_argument("--steps", type=int, default=None)
     parser.add_argument("--measure-latency", action="store_true")
-    parser.add_argument("--mirror-joints", action="store_true", help="Display measured UR5e joints.")
+    parser.add_argument(
+        "--mirror-joints", action="store_true", help="Display measured UR5e joints."
+    )
     arguments = parser.parse_args()
     if arguments.mirror_joints and arguments.measure_latency:
         parser.error("--measure-latency requires hand input")
@@ -593,7 +595,10 @@ def main():
             receiver = RobotStateReceiver(JOINT_NAMES)
         else:
             receiver = HandReceiver(measure_latency=arguments.measure_latency)
-            print("UR5e ready. Subscribed to hand observations at tcp://127.0.0.1:8765.", flush=True)
+            print(
+                "UR5e ready. Subscribed to hand observations at tcp://127.0.0.1:8765.",
+                flush=True,
+            )
         steps = 0
         previous_mode = None
         next_step = time.monotonic()
