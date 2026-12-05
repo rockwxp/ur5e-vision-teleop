@@ -1,153 +1,217 @@
-# How it works (real robot)
+# How it works
 
-## Architecture
+How hand movement in front of a camera becomes UR5e and Hand-E motion. This page explains the
+system; how to run it is in [real_robot.md](real_robot.md), and where the code lives is in
+[development.md](development.md#code-map).
 
-Two computers, one ROS 1 master (on segbot). The workstation turns hands into targets. segbot
-decides whether and how to move: every safety check and limit lives there.
+## 1. System
 
 ```mermaid
 flowchart LR
-    subgraph WS["Workstation · Python 3.11 · vision_teleop.real_robot"]
-        Camera["camera.py<br/>RealSense 640×480 @ 60 Hz"] --> Hands["hands.py<br/>shape + palm XYZ"]
-        Hands --> Filter["smoothing.py<br/>palm filter"]
-        Filter --> Map["pose_control.py<br/>hand → target pose"]
+    subgraph WS["Workstation: perception"]
+        Camera["Camera<br/>color + depth"] --> Tracker["Hand tracker<br/>shape + palm XYZ"]
+        Tracker --> Filter["Palm filter"]
+        Filter --> Mapper["Pose mapper<br/>hand → target pose"]
+        Mapper --> Sender["Sender"]
+        Tracker --> Sender
     end
-    subgraph SB["segbot · Python 2.7 · ROS Melodic · segbot_receiver.py"]
-        Inbox["target_inbox.py<br/>checks, clock, 200 ms timeouts"]
-        Servo["arm_servo.py + servo_math.py<br/>50 Hz servo"]
-        Grip["HandEGripper"]
+    subgraph SB["segbot: control and safety"]
+        Inbox["Target inbox<br/>checks · clock · timeouts"]
+        Servo["Arm servo<br/>50 Hz"]
+        Gripper["Gripper command"]
+        Pose["Pose publisher"]
     end
-    Map -->|right_target| Inbox
-    Hands -->|left_target| Inbox
-    Inbox --> Servo -->|joint trajectory| UR["UR driver<br/>UR5e"]
-    Inbox --> Grip -->|Robotiq output| HandE["Hand-E"]
-    Servo <-->|FK, collision check| MoveIt["MoveIt"]
-    SB -->|current_pose| Map
+    Sender -->|right_target, left_target| Inbox
+    Pose -->|current_pose| Sender
+    Sender -->|clock_reply| Inbox
+    Inbox --> Servo
+    Inbox --> Gripper
+    Servo <-->|FK, collision check| MoveIt
+    Servo -->|joint trajectory| UR["UR driver → UR5e"]
+    Gripper --> Robotiq["Robotiq driver → Hand-E"]
+    MoveIt --> Pose
 ```
 
-| Module | Machine | Job |
+The **workstation** sees hands and proposes where the grasp point should go. **segbot** is
+connected to the robot; it decides whether a proposal is acceptable and how fast to move. The
+two talk over ROS 1 topics, with the ROS master on segbot.
+
+| Component | Machine | Job |
 | --- | --- | --- |
-| `src/vision_teleop/real_robot.py` | Workstation | Entry point. ROS node `ur5e_hand_targets`; runs the per-frame pipeline below |
-| `src/vision_teleop/camera.py` | Workstation | RealSense color + aligned depth; pixel → 3D point |
-| `src/vision_teleop/hands.py` | Workstation | MediaPipe hands, OPEN/FIST/UNKNOWN, palm XYZ, which hand controls what |
-| `src/vision_teleop/smoothing.py` | Workstation | `PalmFilter`: One Euro filter plus depth-jump guard |
-| `src/vision_teleop/pose_control.py` | Workstation | `RightHandPoseControl`: palm displacement → grasp-point target |
-| `robot/segbot_receiver.py` | segbot | Entry point. ROS node `ur5e_teleop_receiver`; options, gripper, publishes `current_pose` |
-| `robot/target_inbox.py` | segbot | `TargetInbox`: validates targets, clock sync, timeouts |
-| `robot/arm_servo.py` | segbot | `ArmServo`: the servo loop through MoveIt and the trajectory controller |
-| `robot/servo_math.py` | segbot | UR5e kinematics, `GraspServo` speed/acceleration limits, trajectory points. No ROS |
+| Camera | Workstation | Color and depth frames, depth aligned to color |
+| Hand tracker | Workstation | Finds hands, labels them Left/Right, classifies OPEN/FIST, measures the palm in 3D |
+| Palm filter | Workstation | Removes jitter and depth spikes from the right palm position |
+| Pose mapper | Workstation | Turns right-palm movement into a grasp-point target pose |
+| Sender | Workstation | Publishes targets, answers clock probes, keeps the latest robot pose |
+| Pose publisher | segbot | Publishes the measured grasp-point pose and a clock probe |
+| Target inbox | segbot | Accepts or discards targets, estimates the clock offset, expires old targets |
+| Arm servo | segbot | Moves the grasp point toward the right-hand target, with limits and collision checks |
+| Gripper command | segbot | Opens or closes the Hand-E from the left-hand target |
 
-## Design choices
+### External systems
 
-- **Relative control.** Only hand *movement* matters, never the hand's absolute position. Each
-  new gesture starts from where the robot is, so the arm never jumps.
-- **Grasp point, not tool flange.** Targets are for a point 0.15 m in front of `tool0`, between
-  the fingers (`--grasp-offset`). FIST rotates about that point, so the object stays in place.
-- **segbot owns safety.** The workstation can send anything; segbot checks format, age and
-  order, limits speed and acceleration, and asks MoveIt for collisions before every command.
+| System | Provides |
+| --- | --- |
+| Intel RealSense SDK | Color and depth streams, depth-to-color alignment, pixel → 3D point |
+| MediaPipe Hand Landmarker | Up to two hands per frame: Left/Right label, 21 image landmarks and 21 metric landmarks |
+| ROS 1 (master on segbot) | Topics and services between all programs |
+| UR ROS driver + External Control URCap | Joint trajectory controller and joint state of the UR5e |
+| MoveIt (`manipulator` group) | Current pose, forward kinematics, collision and joint-limit checks |
+| Robotiq 2F driver | Open/close commands to the Hand-E over USB serial |
+
+## 2. Design
+
+- **Relative control.** Only hand *movement* matters. Each gesture starts from where the robot
+  is (the anchor), so the robot never jumps to the hand.
+- **Grasp point.** Targets describe a point 0.15 m in front of the robot flange (`tool0`),
+  between the fingers. A fist rotates about this point, so a held object stays in place.
+- **segbot owns safety.** The workstation can send anything. segbot checks format, order and
+  age, limits speed and acceleration, and asks MoveIt about collisions before each command.
 - **Fail to rest.** Every arm command already ends at rest 0.25 s later. If anything stops
-  (network, workstation, receiver), the arm stops by itself.
-- **ROS-free math.** `servo_math.py`, `pose_control.py` and `smoothing.py` have no ROS, so the
-  offline tests cover them.
+  (network, workstation, segbot program), the arm stops by itself.
+- **Velocity streaming.** The arm servo sends a short trajectory every 20 ms and each replaces the
+  previous one, so motion is continuous while targets keep coming.
+- **Math without ROS.** Kinematics, servo limits, hand mapping and filtering are plain functions,
+  so they are tested offline.
 
-## Pipeline
+## 3. Pipeline
 
-### Workstation, every camera frame (`HandSender.process`)
+### Workstation, every camera frame (up to 60 Hz)
 
-1. **Capture.** 640×480 color and depth at 60 Hz, depth aligned to color.
-2. **Detect.** MediaPipe finds up to two hands: label Left/Right and 21 landmarks each.
+1. **Capture.** 640×480 color and depth; depth aligned to color and converted to meters.
+2. **Detect.** The hand model returns each hand's label and landmarks.
 3. **Shape.** Four long fingers, thumb ignored. OPEN: every finger joint ≥ 130°.
-   FIST: every finger has a joint ≤ 110°. Otherwise UNKNOWN (ignored).
+   FIST: every finger has a joint ≤ 110°. Anything else is UNKNOWN and ignored.
 4. **Palm XYZ.** Pixel = mean of the wrist and four finger bases. Depth = median of a 5×5
-   window. Result in camera meters.
-5. **Left hand → `left_target`.** Exactly one left hand: OPEN → `closure 0`, FIST → `closure 1`.
-6. **Right hand → filter.** Exactly one right hand, OPEN or FIST, with valid XYZ. `PalmFilter`
-   smooths it; a jump over 8 cm in one frame is dropped (up to 3 frames).
-7. **Right hand → `right_target`.** Only if segbot's latest `current_pose` is under 200 ms old.
-   `pose_control` maps the hand onto that pose (next section).
-8. **Reset.** No right target sent for 200 ms → the anchor and filter reset.
+   window (at least half valid). Deprojected to camera meters.
+5. **Left hand.** Exactly one left hand, OPEN or FIST → `left_target` (no depth needed).
+6. **Right hand.** Exactly one right hand, OPEN or FIST, with a palm XYZ → palm filter.
+   A one-frame jump over 8 cm is dropped (up to 3 frames in a row).
+7. **Map.** Only if the latest robot pose is under 200 ms old: the pose mapper turns the palm
+   change into a target pose → `right_target`.
+8. **Reset.** No right target for 200 ms → anchor and filter reset. Frames older than 200 ms
+   are skipped.
 
-Frames older than 200 ms are skipped. Each target carries the frame time as `stamp`.
+The camera window shows the hands, their shapes, palm XYZ and the right-hand status.
 
-### Hand → target (`pose_control.py`)
+### Hand → target pose
 
-The first right-hand sample of a gesture is the **anchor**: palm position plus robot pose.
-Later samples add the palm change since the anchor. A new anchor is taken when the shape
-changes or after a 200 ms gap.
+The first right-hand sample of a gesture is the **anchor**: palm position plus robot pose. Later
+samples apply the palm change since the anchor. A new anchor is taken when the shape changes
+or after a 200 ms gap. Palm change (dx, dy, dz) is in camera coordinates (x right, y down,
+z away from the camera).
 
-| Shape | Camera change (dx, dy, dz) | Target change |
+| Shape | Target change | Limit |
 | --- | --- | --- |
-| OPEN | `1 × [−dx, −dz, −dy]` | Position, at most 0.5 m from the anchor. Orientation fixed |
-| FIST | `3.5 rad/m × [dz, −dy, dx]` = roll, pitch, yaw | Orientation, each angle at most 80°. Position fixed |
+| OPEN | Position += `1 × [−dx, −dz, −dy]` | 0.5 m from the anchor; orientation fixed |
+| FIST | Rotate by roll, pitch, yaw = `3.5 rad/m × [dz, −dy, dx]` about the robot base axes | 80° per axis; position fixed |
 
 Example: open hand 1 cm right → grasp point 1 cm along −X. Fist 1 cm right → 2.0° yaw.
-No wrist turn is needed. To change amplitude, see "Tuning" in [real_robot.md](real_robot.md).
 
-### segbot, every target (`TargetInbox.receive`)
+### segbot, every target
 
-A target is accepted only if:
+Accepted only if all hold:
 
-1. The JSON is well formed: mode OPEN/FIST, finite position and unit quaternion; or closure 0/1.
-2. Its `stamp` is newer than the last accepted one for that side.
-3. Its age, converted to segbot's clock, is 0–200 ms.
+1. Well formed: right has mode OPEN/FIST, finite position and a unit quaternion; left has
+   closure 0 or 1.
+2. Newer `stamp` than the last accepted target of that side.
+3. Age on segbot's clock between 0 and 200 ms (clock offset from section 5).
 
-A right target with a new mode stops the arm first. Accepted targets go to the arm servo
-(right), the gripper (left), or are printed as `PREVIEW` when that mode is not enabled.
+Otherwise it is discarded with a printed reason. A right target with a new mode stops the arm
+first. Accepted targets go to the arm servo (right) or the gripper (left), or are printed as
+`PREVIEW` when that mode is not enabled.
 
-### segbot, every 20 ms (`ArmServo.step`)
+### segbot, arm servo every 20 ms
 
-1. Take the latest accepted right target. None, or older than 200 ms → ramp to rest.
+1. Take the latest accepted right target. None or older than 200 ms → ramp to rest.
 2. Read the controller's **desired** joints and predict them to now.
-3. Get the `tool0` pose from MoveIt `/compute_fk`; add the grasp offset.
-4. First cycle of a gesture: store the anchor (grasp pose + target) and wait.
+3. Forward kinematics from MoveIt gives `tool0`; add the grasp offset.
+4. First cycle of a gesture: store the anchor (grasp pose and target) and wait.
 5. Desired pose = anchor pose + (target − anchor target). segbot also uses only differences.
-6. `GraspServo`: velocity toward the desired pose, limited in speed, braking before the goal,
-   changed by at most the acceleration limit per cycle; then joint velocities by damped least
-   squares on the UR5e Jacobian, scaled down if a joint exceeds `--max-joint-speed`.
-7. MoveIt `/check_state_validity` on the end of the command. Invalid → ramp to rest.
-8. Publish a two-point trajectory to `/scaled_pos_joint_traj_controller/command`: keep the
-   velocity for 0.10 s, at rest at 0.25 s. The next command replaces it.
+6. Grasp-point velocity toward it: proportional to the error, capped at the speed limit, braking
+   before the goal, changed by at most the acceleration limit per cycle. Errors under
+   0.5 mm / 0.3° are ignored.
+7. Joint velocities by damped least squares on the UR5e Jacobian; all scaled down together if
+   one joint exceeds the joint-speed limit.
+8. MoveIt checks the pose at the end of the command. Collision or joint limit → ramp to rest.
+9. Send a two-point trajectory: keep this velocity for 0.10 s, at rest at 0.25 s.
 
-## Interfaces
+### segbot, gripper
 
-All topics are `std_msgs/String` carrying JSON, under `/ur5e_teleop/`. Names, fields and the
-200 ms timeout are defined in both `real_robot.py` and `robot/`; change both together.
+Each accepted left target sets open or close. A command goes to the Hand-E only when the request
+changes, with the configured speed and force.
 
-| Topic | Direction | Rate | Fields |
-| --- | --- | --- | --- |
-| `current_pose` | segbot → workstation | about 40 Hz | `position` (m), `orientation` (x, y, z, w) of the grasp point in `base_footprint`; `read_at` (segbot wall s); clock `probe`, `offset`, `error` |
-| `clock_reply` | workstation → segbot | per `current_pose` | `[probe, workstation wall time]` |
-| `right_target` | workstation → segbot | camera rate | `stamp` (ns), `mode` (OPEN/FIST), `position`, `orientation` |
-| `left_target` | workstation → segbot | camera rate | `stamp` (ns), `closure` (0 open, 1 closed) |
+## 4. Data formats
 
-segbot also uses:
+### Coordinate frames
 
-| Interface | Type | Use |
+| Frame | Where | Used for |
 | --- | --- | --- |
-| `/scaled_pos_joint_traj_controller/state` | subscribe | Desired joints |
-| `/scaled_pos_joint_traj_controller/command` | publish | Joint trajectory |
-| `/compute_fk`, `/check_state_validity` | MoveIt services | Tool pose, collisions and joint limits |
-| MoveIt group `manipulator` | `MoveGroupCommander` | Measured pose for `current_pose` |
-| `/Robotiq2FGripperRobotOutput` | publish | Hand-E open/close, sent once per change |
+| Camera | RealSense color optical frame: x right, y down, z forward, meters | Palm position |
+| `base_footprint` | segbot base | All poses on the wire |
+| `tool0` | UR5e flange | MoveIt forward kinematics |
+| Grasp point | `tool0` + offset (default 0, 0, 0.15 m in `tool0` axes) | What the targets move |
 
-### Clock sync
+### Hand observation (inside the workstation)
 
-The two wall clocks differ, so segbot measures the offset itself: `current_pose` carries a
-probe number, the workstation answers on `clock_reply` with its wall time. Only round trips
-under 20 ms are used; uncertainty = half the round trip + 1 ms. One good round trip stays
-usable for 20 s while its uncertainty grows 0.5 ms/s. A more precise or disagreeing round trip
-replaces it. A step in segbot's own wall clock drops it at once. Without a valid offset, targets
-are discarded (`clock unavailable`).
+```json
+{"hand_label": "Right", "hand_shape": "OPEN", "pixel_position": [322, 241],
+ "camera_position_meters": [0.031, -0.044, 0.512]}
+```
 
-## Safety rules
+`camera_position_meters` is null without valid depth. `hand_shape` is OPEN, FIST or UNKNOWN.
+
+### Messages
+
+All topics are `std_msgs/String` carrying one JSON object, under `/ur5e_teleop/`. Positions are
+meters in `base_footprint`; orientations are quaternions `[x, y, z, w]`; `stamp` is the camera
+frame time in workstation wall-clock nanoseconds.
+
+| Topic | Direction | Rate | Example |
+| --- | --- | --- | --- |
+| `current_pose` | segbot → workstation | up to 40 Hz | `{"probe": 812, "offset": 0.0123, "error": 0.0021, "read_at": 1764950000.12, "position": [0.41, -0.12, 0.93], "orientation": [0, 1, 0, 0]}` |
+| `clock_reply` | workstation → segbot | one per `current_pose` | `[812, 1764950000.131]` |
+| `right_target` | workstation → segbot | camera rate | `{"stamp": 1764950000123456789, "mode": "OPEN", "position": [0.42, -0.12, 0.93], "orientation": [0, 1, 0, 0]}` |
+| `left_target` | workstation → segbot | camera rate | `{"stamp": 1764950000123456789, "closure": 1.0}` |
+
+In `current_pose`, `read_at` is segbot wall time (s) of the measurement; `offset` and `error`
+are segbot minus workstation wall time and its uncertainty (s), null before the first sync.
+
+### Robot interfaces used by segbot
+
+| Interface | Kind | Use |
+| --- | --- | --- |
+| `/scaled_pos_joint_traj_controller/state` | subscribe | Desired joint positions and velocities |
+| `/scaled_pos_joint_traj_controller/command` | publish `JointTrajectory` | Two-point velocity trajectory |
+| `/compute_fk` | MoveIt service | `tool0` pose for given joints |
+| `/check_state_validity` | MoveIt service | Collision and joint-limit check |
+| MoveIt group `manipulator` | MoveGroupCommander | Measured pose for `current_pose` |
+| `/Robotiq2FGripperRobotOutput` | publish | Hand-E position 0 (open) or 255 (closed), speed, force |
+
+## 5. Clock sync
+
+Targets carry workstation time, but segbot judges their age on its own clock, so it measures the
+offset between the two wall clocks:
+
+1. Each `current_pose` carries a probe number; segbot remembers when it sent it.
+2. The workstation answers on `clock_reply` with the probe and its wall time.
+3. Round trips under 20 ms give an estimate: offset = segbot time at mid-trip − workstation
+   time; uncertainty = half the round trip + 1 ms.
+4. An estimate stays usable for 20 s, its uncertainty growing 0.5 ms per second. A more
+   precise or disagreeing estimate replaces it. A step in segbot's own wall clock drops it.
+
+Without a usable estimate, every target is discarded as `clock unavailable`. The workstation
+uses the same offset to decide whether the robot pose it holds is fresh.
+
+## 6. Safety behavior
 
 | Event | Result |
 | --- | --- |
-| Mode not enabled with `--enable-*` | Targets only printed, nothing moves |
+| Mode not enabled at segbot start | Targets are only printed; nothing moves |
 | No accepted right target for 200 ms | Arm ramps to rest within 0.15 s; anchor cleared |
-| Right shape changes | Arm ramps to rest, then a new anchor |
+| Right shape changes | Arm ramps to rest, then takes a new anchor |
 | Next pose collides or breaks a joint limit | Arm ramps to rest |
 | Controller state older than 200 ms, or a MoveIt service fails | Arm ramps to rest; servo retries |
-| Receiver, workstation or network stops | The last command ends at rest within 0.25 s |
-| No accepted left target for 200 ms | Request cleared; gripper keeps its last position |
-| Option above 0.25 m/s, 90 deg/s or 2 rad/s | Receiver refuses to start |
+| segbot program, workstation or network stops | The last command ends at rest within 0.25 s |
+| No accepted left target for 200 ms | Request forgotten; gripper stays where it is |
+| Speed limits above 0.25 m/s, 90 deg/s or 2 rad/s | segbot program refuses to start |

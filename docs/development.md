@@ -1,14 +1,51 @@
 # Development
 
-## Environments
+How to change the code. What the components do is in [how_it_works.md](how_it_works.md).
 
-Three Python environments. Do not mix them.
+## Code map
+
+```
+src/vision_teleop/                 Workstation
+  real_robot.py                    Entry point. Sender: ROS node ur5e_hand_targets, HandSender
+  camera.py                        Camera: RealSense capture, pixel_to_point
+  hands.py                         Hand tracker: HandTracker, shape, palm XYZ, hand selection, preview
+  smoothing.py                     Palm filter: PalmFilter (One Euro + jump guard)
+  pose_control.py                  Pose mapper: RightHandPoseControl, amplitude constants
+  simulation/                      Isaac Sim only, see simulation.md
+robot/                             segbot. Copy the whole folder after any change
+  segbot_receiver.py               Entry point: ROS node ur5e_teleop_receiver, options,
+                                   pose publisher, HandEGripper
+  target_inbox.py                  Target inbox: TargetInbox, ClockSync, target parsing
+  arm_servo.py                     Arm servo: ArmServo (ROS side of the servo loop)
+  servo_math.py                    UR5e kinematics, GraspServo limits, trajectory points. No ROS
+tests/                             Offline tests
+scripts/run_isaac_teleop.sh        Simulation launcher
+models/hand_landmarker.task        MediaPipe hand model (downloaded, not in git)
+models/ur5e_isaac/                 UR5e files for Isaac
+```
+
+## Environments and dependencies
 
 | Machine | Python | Path | Runs |
 | --- | --- | --- | --- |
 | Workstation | 3.11, conda `ur5e-vision-teleop` | `~/miniforge3/envs/ur5e-vision-teleop` | `src/vision_teleop/`, tests, ruff |
 | Workstation | 3.12, Isaac venv | `~/.local/share/isaac/current/.venv` | `src/vision_teleop/simulation/` only |
-| segbot | 2.7, ROS Melodic system Python | — | `robot/` |
+| segbot | 2.7, system Python of ROS Melodic | — | `robot/` |
+
+Workstation packages are pinned in `requirements/teleop-linux-py311.lock.txt`. The main ones:
+
+| Package | Version | Used by |
+| --- | --- | --- |
+| `pyrealsense2` | 2.58.4 | Camera |
+| `mediapipe` | 0.10.35 | Hand tracker |
+| `opencv-contrib-python` | 4.14 | Preview window, rotation conversions |
+| `numpy` | 2.4 | Everything |
+| `rospy`, `std-msgs` | 1.15.11, 0.5.13.post0 | Sender (installed separately, not in the lock file) |
+| `pyzmq`, `PyYAML` | 27.2, 6.0 | Simulation only |
+| `pytest`, `ruff` | — | Tests and lint |
+
+segbot uses ROS Melodic, MoveIt, `ur_robot_driver`, `robotiq_2f_gripper_control`, `numpy` and
+`monotonic`. All are installed there.
 
 ## Install (workstation, once)
 
@@ -24,10 +61,7 @@ curl -L -o models/hand_landmarker.task \
   https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task
 ```
 
-segbot already has everything `robot/` needs (ROS Melodic, MoveIt, the UR and Robotiq drivers,
-`numpy`, `monotonic`).
-
-## Daily workflow
+## Workflow
 
 ```bash
 cd ~/workspace/ur5e-vision-teleop
@@ -37,11 +71,11 @@ python -m ruff check .
 ```
 
 1. Change one thing. Run the tests and ruff.
-2. If `robot/` changed, copy it to segbot (real-robot step 2) and run the receiver once in
-   preview mode (no `--enable-*`) before enabling motion.
+2. If `robot/` changed: copy it to segbot ([real_robot.md](real_robot.md#run) step 2), then run
+   the segbot program once without `--enable-*` before enabling motion.
 3. Commit.
 
-Check the camera and hand detection without the robot:
+Check the camera and hand tracker without the robot:
 
 ```bash
 python -m vision_teleop.camera                        # list cameras
@@ -53,14 +87,12 @@ python -m vision_teleop.hands                         # hand preview, q to stop
 
 | To change | Edit |
 | --- | --- |
-| Amplitude (how far the arm moves per hand movement) | `pose_control.py`, `FIST_GAIN` in `real_robot.py` |
-| Speed and acceleration | Receiver options on segbot (no code change) |
-| Gesture thresholds (OPEN/FIST) | `OPEN_MIN_ANGLE`, `FIST_MAX_ANGLE` in `hands.py` |
-| Palm smoothing | `PalmFilter` defaults in `smoothing.py` |
-| Grasp point | `--grasp-offset` on segbot |
-| A topic, a message field or the 200 ms timeout | Both `real_robot.py` and `robot/` |
-
-After an amplitude or speed change, update the tuning table in [real_robot.md](real_robot.md).
+| Amplitude, speed, smoothing, servo gains | See the tuning table in [real_robot.md](real_robot.md#tuning-amplitude-and-speed); keep it current |
+| Gesture thresholds | `OPEN_MIN_ANGLE`, `FIST_MAX_ANGLE` in `hands.py` |
+| Which hand does what | `select_control_hand`, `select_gripper_closure` in `hands.py` |
+| A topic, a message field or the 200 ms timeout | `real_robot.py` and `robot/` together |
+| Clock sync constants | Top of `target_inbox.py` |
+| Safety limits of the options | `parse_arguments` in `segbot_receiver.py` (say so in the commit) |
 
 ## Tests
 
@@ -68,10 +100,10 @@ After an amplitude or speed change, update the tuning table in [real_robot.md](r
 | --- | --- |
 | `test_servo_math.py` | UR5e Jacobian, OPEN/FIST servo convergence, speed and acceleration limits |
 | `test_segbot_receiver.py` | Target checks, clock sync, servo loop with stub ROS and a simulated controller |
-| `test_real_robot.py` | Workstation target mapping and pose freshness |
+| `test_real_robot.py` | Target mapping and pose freshness on the workstation |
 | `test_smoothing.py` | Palm filter |
-| `test_simulation_stream.py` | Simulation link: hand selection, ZeroMQ messages, timeouts |
-| `isaac_acceptance.py` | Isaac only; see [simulation.md](simulation.md) |
+| `test_simulation_stream.py` | Simulation link |
+| `isaac_acceptance.py` | Isaac only, see [simulation.md](simulation.md) |
 
 Passing tests do not prove the real robot is safe.
 
@@ -79,7 +111,7 @@ Passing tests do not prove the real robot is safe.
 
 - `robot/` runs on Python 2.7: no f-strings, no `@`, no type hints; keep the `from __future__`
   imports. Ruff skips its Python 3 style rules there.
-- Keep math free of ROS (`servo_math.py`, `pose_control.py`, `smoothing.py`).
+- Keep the math free of ROS (`servo_math.py`, `pose_control.py`, `smoothing.py`).
 - Never relax a target check, timeout or speed limit without saying so in the commit.
 - Put each module's main idea in its docstring. Keep docs short and current: remove what is no
   longer true instead of adding history.

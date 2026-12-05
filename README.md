@@ -29,32 +29,12 @@ Follow the 7 steps in [docs/real_robot.md](docs/real_robot.md#run). Simulation:
 
 ## Documentation
 
-| Read this | For |
+| Read this | To |
 | --- | --- |
-| [docs/real_robot.md](docs/real_robot.md) | Run steps, options, tuning, troubleshooting |
-| [docs/how_it_works.md](docs/how_it_works.md) | Architecture, design choices, pipeline, interfaces, safety rules |
-| [docs/development.md](docs/development.md) | Environments, install, workflow, where to change what, tests, code rules |
-| [docs/simulation.md](docs/simulation.md) | Isaac Sim 6.2 (finished, kept for reference) |
-
-## Layout
-
-```
-src/vision_teleop/            Workstation (Python 3.11)
-  real_robot.py               Entry point: camera → targets → segbot over ROS 1
-  camera.py                   RealSense capture and pixel → 3D
-  hands.py                    MediaPipe hands, OPEN/FIST/UNKNOWN, palm position, preview
-  smoothing.py                Palm filter (jitter and depth-jump removal)
-  pose_control.py             Hand displacement → grasp-point target (amplitude settings)
-  simulation/                 Isaac Sim only (finished, kept for reference)
-robot/                        segbot (Python 2.7, ROS Melodic). Copy the whole folder.
-  segbot_receiver.py          Entry point: options, gripper, pose publishing
-  target_inbox.py             Target checks, clock sync, 200 ms timeouts
-  arm_servo.py                50 Hz arm servo through MoveIt and the trajectory controller
-  servo_math.py               UR5e kinematics and speed-limited servo math
-tests/                        Offline tests (no camera, ROS or robot needed)
-scripts/run_isaac_teleop.sh   Start the simulation
-models/                       Hand model (download), UR5e files for Isaac
-```
+| [docs/real_robot.md](docs/real_robot.md) | Run the real robot: steps, options, tuning, troubleshooting |
+| [docs/how_it_works.md](docs/how_it_works.md) | Understand the system: components, design, pipeline, data formats, safety |
+| [docs/development.md](docs/development.md) | Change the code: code map, dependencies, install, workflow, tests |
+| [docs/simulation.md](docs/simulation.md) | Run the Isaac Sim 6.2 version (finished, kept for reference) |
 
 ## License
 
