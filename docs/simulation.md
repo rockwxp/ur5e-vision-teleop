@@ -1,37 +1,38 @@
 # Simulation (Isaac Sim 6.2)
 
-Finished and kept for reference. The hand controls are the same as on the real robot.
+Hand teleoperation of a simulated UR5e and Hand-E. Everything runs on the workstation.
+Finished and kept for reference.
+
+## Run
+
+From the repository root on the workstation:
 
 ```bash
-bash scripts/run_isaac_teleop.sh                                  # hand control
-bash scripts/run_isaac_teleop.sh --steps 3600 --measure-latency   # bounded run + timing summary
-bash scripts/run_isaac_teleop.sh --mirror-joints                  # show the real arm's joints (read-only)
+bash scripts/run_isaac_teleop.sh
 ```
 
-Wait for `UR5e ready`. Press `q` in the camera window, close Isaac, or press Ctrl+C to stop
-both processes. The script sets both Python paths; edit them if your installs move.
-The Isaac venv needs ZeroMQ once: `uv pip install --python ~/.local/share/isaac/current/.venv/bin/python "pyzmq==27.2.0"`.
+Wait for `UR5e ready`, then show your right hand to the camera. The controls are the same as on
+the real robot. To stop, press `q` in the camera window or close Isaac.
 
-## How it differs from the real robot
+| Variant | Command |
+| --- | --- |
+| Stop after 30 s and print timing | `bash scripts/run_isaac_teleop.sh --steps 3600 --measure-latency` |
+| Show the real arm's joints (needs real-robot step 4 running on segbot) | `bash scripts/run_isaac_teleop.sh --mirror-joints` |
+| Acceptance test, must print `ISAAC_ACCEPTANCE_PASSED` | `~/.local/share/isaac/current/.venv/bin/python -B tests/isaac_acceptance.py` |
+
+## Differences from the real robot
 
 | | Simulation | Real robot |
 | --- | --- | --- |
-| Link | ZeroMQ `tcp://127.0.0.1:8765` (`simulation/hand_stream.py`) | ROS 1 topics (`real_robot.py`) |
-| Arm motion | cuMotion RMPflow toward the target | `arm_servo.py` streaming servo |
-| OPEN scale | 1 | 1 |
-| FIST gain | 5 rad/m | 3.5 rad/m |
-| Timeout | Hold actual joints after 200 ms | Ramp to rest after 200 ms |
+| Link | ZeroMQ `tcp://127.0.0.1:8765` | ROS 1 topics to segbot |
+| Arm motion | cuMotion RMPflow | `robot/arm_servo.py` |
+| FIST gain | 5 rad/m (`DEFAULT_ROTATION_GAIN`) | 3.5 rad/m (`FIST_GAIN`) |
+| No hand data for 200 ms | Hold the current joints | Slow to rest |
 
-The scene has a table (fixed RMPflow obstacle), a 0.05 kg block, the Hand-E on the wrist
-(20 N per finger, simulation value) and a wrist camera. Physics runs at 120 Hz; the view at about 30 Hz.
-Models: `models/ur5e_isaac/` (URDF, XRDF collision spheres, RMPflow parameters).
+## Troubleshooting
 
-## Acceptance test
-
-```bash
-~/.local/share/isaac/current/.venv/bin/python -B tests/isaac_acceptance.py
-```
-
-It must print `ISAAC_ACCEPTANCE_PASSED`. It checks pose accuracy, timeout and recovery, table
-avoidance, the joint mirror, and a scripted grasp: the block rose 0.155 m and drifted under
-0.01 mm during a 3 s hold, then was released on the table.
+| Message or symptom | Fix |
+| --- | --- |
+| `No module named zmq` | `uv pip install --python ~/.local/share/isaac/current/.venv/bin/python "pyzmq==27.2.0"` |
+| `No such file` for a Python | The script's two Python paths (`camera_python`, `isaac_python`) point to moved installs. Edit them in `scripts/run_isaac_teleop.sh` |
+| `--mirror-joints` shows nothing | segbot step 4 is not running, or the network checks in [real_robot.md](real_robot.md#network-checks-workstation) fail |
