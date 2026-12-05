@@ -20,15 +20,15 @@ trap 'exit 130' INT TERM
 camera_arguments=()
 for argument in "$@"; do
     if [[ "$argument" == "--mirror-joints" ]]; then
-        exec "$isaac_python" -B "$project_root/src/vision_teleop/isaac_simulation.py" "$@"
+        exec "$isaac_python" -B "$project_root/src/vision_teleop/simulation/isaac_simulation.py" "$@"
     fi
     if [[ "$argument" == "--measure-latency" ]]; then
         camera_arguments+=("--measure-latency")
     fi
 done
-"$camera_python" -B -m vision_teleop.hand_stream "${camera_arguments[@]}" &
+"$camera_python" -B -m vision_teleop.simulation.hand_stream "${camera_arguments[@]}" &
 camera_pid=$!
-"$isaac_python" -B "$project_root/src/vision_teleop/isaac_simulation.py" "$@" &
+"$isaac_python" -B "$project_root/src/vision_teleop/simulation/isaac_simulation.py" "$@" &
 isaac_pid=$!
 # Stop the pair when either the preview or the simulator exits.
 wait -n "$camera_pid" "$isaac_pid"

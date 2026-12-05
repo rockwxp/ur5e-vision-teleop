@@ -16,7 +16,7 @@ The Isaac venv needs ZeroMQ once: `uv pip install --python ~/.local/share/isaac/
 
 | | Simulation | Real robot |
 | --- | --- | --- |
-| Link | ZeroMQ `tcp://127.0.0.1:8765` (`hand_stream.py`) | ROS 1 topics (`real_robot.py`) |
+| Link | ZeroMQ `tcp://127.0.0.1:8765` (`simulation/hand_stream.py`) | ROS 1 topics (`real_robot.py`) |
 | Arm motion | cuMotion RMPflow toward the target | `arm_servo.py` streaming servo |
 | OPEN scale | 1 | 1 |
 | FIST gain | 5 rad/m | 3.5 rad/m |

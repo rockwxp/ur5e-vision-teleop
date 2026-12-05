@@ -5,9 +5,9 @@ import time
 
 import numpy
 
-from vision_teleop.hand_stream import HandPublisher, HandReceiver
 from vision_teleop.hands import select_control_hand
 from vision_teleop.pose_control import RightHandPoseControl
+from vision_teleop.simulation.hand_stream import HandPublisher, HandReceiver
 
 
 def observation(shape="OPEN", position=None):
@@ -126,7 +126,8 @@ def test_workspace_limit_does_not_clear_input_anchor():
 
 
 def test_sender_skips_unknown_frames(monkeypatch):
-    from vision_teleop import camera, hand_stream, hands
+    from vision_teleop import camera, hands
+    from vision_teleop.simulation import hand_stream
 
     frames = [observation(shape) for shape in ("OPEN", "UNKNOWN", "UNKNOWN", "FIST")]
     packets = []
@@ -198,7 +199,7 @@ def test_sender_skips_unknown_frames(monkeypatch):
 
 
 def test_receiver_rejects_expired_duplicate_out_of_order_and_malformed_packets(monkeypatch):
-    from vision_teleop import hand_stream
+    from vision_teleop.simulation import hand_stream
 
     now = 1_000_000_000
     monkeypatch.setattr(hand_stream.time, "monotonic_ns", lambda: now)
@@ -309,7 +310,7 @@ def test_gripper_packets_and_independent_targets():
 def test_independent_timeout_and_recovery(monkeypatch):
     from types import SimpleNamespace
 
-    from vision_teleop import isaac_simulation
+    from vision_teleop.simulation import isaac_simulation
 
     now = 1_000_000_000
     monkeypatch.setattr(isaac_simulation.time, "monotonic_ns", lambda: now)

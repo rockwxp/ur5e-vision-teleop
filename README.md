@@ -34,23 +34,24 @@ python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py --enable-open --enable-
 ## Layout
 
 ```
-src/vision_teleop/          Workstation (Python 3.11)
-  camera.py                 RealSense capture and pixel → 3D
-  hands.py                  MediaPipe hands, OPEN/FIST/UNKNOWN, palm position, preview
-  smoothing.py              Palm filter (jitter and depth-jump removal)
-  pose_control.py           Hand displacement → grasp-point target
-  real_robot.py             Send targets to segbot over ROS 1        ← real robot entry
-  hand_stream.py            ZeroMQ link to Isaac                      ┐
-  isaac_simulation.py       Isaac Sim scene and control loop          ├ simulation only
-  robot_state_stream.py     Show real joint states in Isaac           ┘
-robot/                      segbot (Python 2.7, ROS Melodic). Copy the whole folder.
-  segbot_receiver.py        Entry point: options, gripper, pose publishing
-  target_inbox.py           Target checks, clock sync, 200 ms timeouts
-  arm_servo.py              50 Hz arm servo loop through MoveIt and the trajectory controller
-  servo_math.py             UR5e kinematics and speed-limited servo math
-scripts/run_isaac_teleop.sh Start the simulation
-models/                     Hand model (download), UR5e files for Isaac
-tests/                      Offline tests (no camera, ROS or robot needed)
+src/vision_teleop/            Workstation (Python 3.11)
+  real_robot.py               Entry point: camera → targets → segbot over ROS 1
+  camera.py                   RealSense capture and pixel → 3D
+  hands.py                    MediaPipe hands, OPEN/FIST/UNKNOWN, palm position, preview
+  smoothing.py                Palm filter (jitter and depth-jump removal)
+  pose_control.py             Hand displacement → grasp-point target (amplitude settings)
+  simulation/                 Isaac Sim only (finished, kept for reference)
+    hand_stream.py            ZeroMQ link from the camera to Isaac
+    isaac_simulation.py       Isaac scene and control loop
+    robot_state_stream.py     Show the real arm's joints in Isaac
+robot/                        segbot (Python 2.7, ROS Melodic). Copy the whole folder.
+  segbot_receiver.py          Entry point: options, gripper, pose publishing
+  target_inbox.py             Target checks, clock sync, 200 ms timeouts
+  arm_servo.py                50 Hz arm servo through MoveIt and the trajectory controller
+  servo_math.py               UR5e kinematics and speed-limited servo math
+scripts/run_isaac_teleop.sh   Start the simulation
+models/                       Hand model (download), UR5e files for Isaac
+tests/                        Offline tests (no camera, ROS or robot needed)
 ```
 
 ## Documentation

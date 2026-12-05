@@ -8,12 +8,12 @@ from pathlib import Path
 
 import numpy
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 # The Isaac environment does not install the Python 3.11 camera package.
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from vision_teleop.hand_stream import HandReceiver, print_latency_summary  # noqa: E402
 from vision_teleop.pose_control import RightHandPoseControl  # noqa: E402
+from vision_teleop.simulation.hand_stream import HandReceiver, print_latency_summary  # noqa: E402
 
 ASSET_URL = (
     "https://omniverse-content-production.s3-us-west-2.amazonaws.com/"
@@ -590,7 +590,7 @@ def main():
             robot.show_wrist_camera()
         robot.measure_latency = arguments.measure_latency
         if arguments.mirror_joints:
-            from vision_teleop.robot_state_stream import RobotStateReceiver
+            from vision_teleop.simulation.robot_state_stream import RobotStateReceiver
 
             receiver = RobotStateReceiver(JOINT_NAMES)
         else:

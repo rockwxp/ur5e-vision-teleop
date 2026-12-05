@@ -15,8 +15,12 @@ def check_joint_mirror(robot):
     import struct
     import numpy
 
-    from vision_teleop.isaac_simulation import JOINT_NAMES
-    from vision_teleop.robot_state_stream import JointSample, RobotStateReceiver, decode_joint_state
+    from vision_teleop.simulation.isaac_simulation import JOINT_NAMES
+    from vision_teleop.simulation.robot_state_stream import (
+        JointSample,
+        RobotStateReceiver,
+        decode_joint_state,
+    )
 
     def test_packet(names, angles):
         encoded = [name.encode() for name in names]
@@ -115,8 +119,8 @@ try:
     import yaml
     from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdPhysics, UsdShade
 
-    from vision_teleop.hand_stream import HandPublisher, HandReceiver
-    from vision_teleop.isaac_simulation import (
+    from vision_teleop.simulation.hand_stream import HandPublisher, HandReceiver
+    from vision_teleop.simulation.isaac_simulation import (
         HAND_E_JOINT_NAMES,
         HAND_E_MOUNT_OFFSET_METERS,
         INITIAL_JOINTS,
