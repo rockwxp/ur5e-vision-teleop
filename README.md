@@ -18,17 +18,16 @@ RGB-D camera. No glove, marker, or controller.
 
 > ⚠️ This moves real hardware. Keep the e-stop in reach. Start in preview mode.
 
+Follow the seven steps in [docs/real_robot.md](docs/real_robot.md#run). In short:
+
 ```bash
-# On segbot (inside tmux): ur5e_bringup.launch, then play External Control (see docs/real_robot.md).
-python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py                     # preview, no motion
-
-# On the workstation:
-conda activate ur5e-vision-teleop
-python -m vision_teleop.real_robot
-
-# When the previewed targets look right, restart segbot with motion enabled (start slow):
-python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py --enable-open --max-speed 0.05
+# segbot, terminal 1:
+roslaunch ur_robot_driver ur5e_bringup.launch robot_ip:=$UR5E_IP
+# Teach pendant: play External Control.
+# segbot, terminal 2 (leave out --enable-* to preview without motion):
 python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py --enable-open --enable-fist --enable-gripper
+# Workstation:
+python -m vision_teleop.real_robot
 ```
 
 ## Layout
