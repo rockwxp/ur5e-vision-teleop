@@ -3,7 +3,7 @@
 The workstation reads the camera and sends targets. segbot checks them and moves the robot.
 
 ```
-Workstation 10.66.171.190 ──Ethernet── segbot 10.66.171.191 ── UR5e 10.66.171.108
+Workstation (DHCP) ──Ethernet── segbot 10.66.171.191 ── UR5e 10.66.171.108
 camera + real_robot.py                 ROS master, segbot_receiver.py, UR driver, MoveIt, gripper
 ```
 
@@ -11,19 +11,12 @@ camera + real_robot.py                 ROS master, segbot_receiver.py, UR driver
 
 | Check | Command (on the workstation) | Good result |
 | --- | --- | --- |
-| Address | `ip -br addr show enp130s0` | `10.66.171.190/24`, `UP` |
+| Address | `ip -br addr show enp130s0` | `UP` with an address in `10.66.171.0/24` |
 | Link speed | `ethtool enp130s0 \| grep Speed` | `1000Mb/s` (`100Mb/s` also works for teleop) |
 | Link drops | `journalctl -k --since "-10 min" \| grep -c "enp130s0: Link is Down"` | `0` |
 | Power saving | `ethtool --show-eee enp130s0 \| grep status` | `disabled` |
 | segbot | `ping -c 3 10.66.171.191` | 0% loss |
 | ROS master | `timeout 2 bash -c 'echo > /dev/tcp/10.66.171.191/11311' && echo ok` | `ok` (after `roscore` starts) |
-
-Make the address permanent (once):
-
-```bash
-sudo nmcli con mod netplan-enp130s0 ipv4.method manual ipv4.addresses 10.66.171.190/24
-sudo nmcli con up netplan-enp130s0
-```
 
 The workstation's onboard Realtek RTL8125 drops the link about once a minute while Energy
 Efficient Ethernet (EEE) is on. The kernel log then shows `enp130s0: Link is Down` and
@@ -127,10 +120,10 @@ above; no code change is needed.
 
 | Setting | Where | Value | Effect |
 | --- | --- | --- | --- |
-| `movement_scale` | `src/vision_teleop/pose_control.py` | 1 | OPEN: robot meters per hand meter. Also used by the simulation |
-| `maximum_displacement_meters` | `src/vision_teleop/pose_control.py` | 0.5 m | OPEN: farthest target from the anchor |
+| `MOVEMENT_SCALE` | `src/vision_teleop/pose_control.py` | 1 | OPEN: robot meters per hand meter. Also used by the simulation |
+| `MAXIMUM_DISPLACEMENT_METERS` | `src/vision_teleop/pose_control.py` | 0.5 m | OPEN: farthest target from the anchor |
 | `FIST_GAIN` | `src/vision_teleop/real_robot.py` | 3.5 rad/m | FIST: rotation per hand meter (1 cm → 2.0°) |
-| `maximum_angle_radians` | `calculate_orientation_target` in `pose_control.py` | 80° | FIST: largest angle per axis |
+| `MAXIMUM_ANGLE_RADIANS` | `src/vision_teleop/pose_control.py` | 80° | FIST: largest angle per axis |
 | `PalmFilter(...)` | `src/vision_teleop/smoothing.py` | `min_cutoff_hz=1.5`, `beta=10`, `max_jump_meters=0.08` | Palm smoothing. Lower `min_cutoff_hz`: less jitter at rest. Lower `beta`: smoother but more lag |
 | `gain`, `angular_gain` | `GraspServo` in `robot/servo_math.py` | 4.0 1/s | Speed per unit of error before the limits apply |
 | `deadband`, `angular_deadband` | `GraspServo` in `robot/servo_math.py` | 0.5 mm, 0.3° | Errors below this do not move the arm |

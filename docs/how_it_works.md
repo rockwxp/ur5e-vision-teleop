@@ -62,7 +62,7 @@ uncertainty is half the round trip plus 1 ms. The clocks drift apart slowly, so 
 round trip stays usable for 20 s while its uncertainty grows by 0.5 ms per second. A newer
 round trip replaces it when it is more precise or disagrees (the workstation clock was
 adjusted). A step of segbot's own wall clock drops it at once. Slow replies in between
-therefore no longer interrupt teleoperation.
+do not interrupt teleoperation.
 
 ## 4. The arm servo (segbot)
 
