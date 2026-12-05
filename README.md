@@ -57,9 +57,9 @@ tests/                        Offline tests (no camera, ROS or robot needed)
 
 | Read this | For |
 | --- | --- |
-| [docs/real_robot.md](docs/real_robot.md) | Network, segbot startup, running, options, troubleshooting |
-| [docs/how_it_works.md](docs/how_it_works.md) | Data flow, hand mapping, messages, servo loop, safety rules |
-| [docs/development.md](docs/development.md) | Environments, installation, tests, code rules |
+| [docs/real_robot.md](docs/real_robot.md) | Run steps, options, tuning, troubleshooting |
+| [docs/how_it_works.md](docs/how_it_works.md) | Architecture, design choices, pipeline, interfaces, safety rules |
+| [docs/development.md](docs/development.md) | Environments, install, workflow, where to change what, tests, code rules |
 | [docs/simulation.md](docs/simulation.md) | Isaac Sim 6.2 (finished, kept for reference) |
 
 ## License
