@@ -19,7 +19,7 @@ RGB-D camera. No glove, marker, or controller.
 > ⚠️ This moves real hardware. Keep the e-stop in reach. Start in preview mode.
 
 ```bash
-# On segbot: UR driver, MoveIt and gripper driver must be running (see docs/real_robot.md).
+# On segbot (inside tmux): ur5e_bringup.launch, then play External Control (see docs/real_robot.md).
 python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py                     # preview, no motion
 
 # On the workstation:
