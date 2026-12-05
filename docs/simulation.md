@@ -5,14 +5,22 @@ Finished and kept for reference.
 
 ## Run
 
-From the repository root on the workstation:
+**1. Workstation.** Plug in the RealSense camera.
+
+**2. Workstation, new terminal.** Start the simulation:
 
 ```bash
+cd ~/workspace/ur5e-vision-teleop
 bash scripts/run_isaac_teleop.sh
 ```
 
-Wait for `UR5e ready`, then show your right hand to the camera. The controls are the same as on
-the real robot. To stop, press `q` in the camera window or close Isaac.
+No `source` or `conda activate` is needed: the script starts the camera side with the
+`ur5e-vision-teleop` conda Python and Isaac with its own venv Python.
+
+**3.** Wait until the terminal prints `UR5e ready`, then
+show your right hand to the camera. The controls are the same as on the real robot.
+
+**Stop:** press `q` in the camera window or close the Isaac window.
 
 | Variant | Command |
 | --- | --- |

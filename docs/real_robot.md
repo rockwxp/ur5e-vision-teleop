@@ -45,12 +45,14 @@ python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py --enable-open --enable-
 After a code change, run it once without the `--enable-*` options first: it then only prints
 `PREVIEW` lines and moves nothing.
 
-**7. Workstation.** Start the camera and the sender:
+**7. Workstation, new terminal.** Start the camera and the sender:
 
 ```bash
 conda activate ur5e-vision-teleop
 python -m vision_teleop.real_robot
 ```
+
+No `source` is needed here: `rospy` is installed in the conda environment.
 
 **Stop:** press `q` in the camera window, then Ctrl+C in segbot terminals 2 and 1.
 
