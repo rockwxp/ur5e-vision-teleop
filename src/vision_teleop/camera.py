@@ -102,7 +102,7 @@ def capture_frames(
         pipeline.stop()
         if preview:
             cv2.destroyAllWindows()
-    return {"frames_received": frames_received, "camera_stopped": True}
+    return {"frames_received": frames_received}
 
 
 def main() -> int:

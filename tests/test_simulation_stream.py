@@ -142,7 +142,7 @@ def test_sender_skips_unknown_frames(monkeypatch):
     events = []
 
     class FakeTracker:
-        def __init__(self, model):
+        def __init__(self, model=None):
             self.latest_hand_positions = []
 
         def detect_frame(self, frame):

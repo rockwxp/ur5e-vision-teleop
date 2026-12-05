@@ -175,7 +175,6 @@ class HandTracker:
                 hand["hand_shape"] = classify_hand_shape(result.hand_world_landmarks[index])
             categories = result.handedness[index]
             hand["hand_label"] = categories[0].category_name if categories else "Unknown"
-            hand["hand_label_score"] = categories[0].score if categories else None
             hands.append(hand)
         self.latest_detection_result = result
         self.latest_hand_positions = hands

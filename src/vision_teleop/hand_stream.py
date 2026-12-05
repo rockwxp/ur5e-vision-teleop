@@ -142,12 +142,9 @@ def main():
 
     signal.signal(signal.SIGTERM, stop_requested)
     # Load camera dependencies only in the Python 3.11 sender process.
-    from pathlib import Path
-
     from vision_teleop.camera import capture_frames
     from vision_teleop.hands import HandTracker, select_control_hand, select_gripper_closure
 
-    model = Path(__file__).resolve().parents[2] / "models/hand_landmarker.task"
     publisher = HandPublisher()
     tracker = None
     samples = {"frame_to_detection": [], "detection_to_publish": [], "draw": []}
@@ -179,7 +176,7 @@ def main():
         return image
 
     try:
-        tracker = HandTracker(str(model))
+        tracker = HandTracker()
         capture_frames(
             arguments.capture, preview=not arguments.no_preview, frame_processor=process_frame
         )

@@ -1,6 +1,6 @@
 """Grasp-point servo math for the UR5e. Runs on Python 2 and 3 with numpy only.
 
-The executor closes the loop on the MoveIt pose of tool0. This module supplies the
+arm_servo.py closes the loop on the MoveIt pose of tool0. This module supplies the
 nominal UR5e Jacobian, the hand-to-pose mapping, and a speed- and acceleration-limited
 twist so each streamed command continues the previous one instead of stopping.
 """
