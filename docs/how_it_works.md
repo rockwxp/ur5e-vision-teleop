@@ -6,39 +6,57 @@ system; how to run it is in [real_robot.md](real_robot.md), and where the code l
 
 ## 1. System
 
-The **workstation** watches your hands and sends how the hand moved. **segbot** is the computer
-on the robot: it checks each message and moves the arm and gripper. Blue boxes are this
-project's code; grey boxes are existing software and the devices it drives.
+The **workstation** watches your hands and sends how the right hand moved and whether the left
+hand is open. **segbot**, the computer on the robot, checks each message and moves the arm and
+gripper. Blue boxes are this project's code; grey boxes are existing software and devices.
 
 ```mermaid
 flowchart LR
-    subgraph WS["Workstation"]
-        Cam["RealSense camera<br/>(RealSense SDK)"] -->|"color + depth"| Sender["Teleop sender"]
-        Sender <-->|"image → hand landmarks"| MP["MediaPipe<br/>Hand Landmarker"]
+    subgraph WS["Workstation: sees the hands"]
+        Cam["RealSense camera"] --> Track["Hand tracker<br/>(MediaPipe)"]
+        Track --> Map["Motion mapper"]
+        Map --> Send["Sender"]
     end
-    subgraph SB["segbot (ROS master)"]
-        Receiver["Teleop receiver"]
+    subgraph SB["segbot: moves the robot"]
+        subgraph RX["Receiver"]
+            Inbox["Target inbox"]
+            Servo["Arm servo"]
+            GCmd["Gripper command"]
+        end
         MoveIt["MoveIt"]
-        Arm["UR5e arm<br/>(UR driver + URCap)"]
-        Grip["Hand-E gripper<br/>(Robotiq driver)"]
+        URD["UR driver"] --> Arm["UR5e arm"]
+        RQD["Robotiq driver"] --> Hand["Hand-E gripper"]
     end
-    Sender -->|"hand motion"| Receiver
-    Receiver -.->|"clock probe"| Sender
-    Sender -.->|"clock reply"| Receiver
-    Receiver <-->|"FK, collision check"| MoveIt
-    Receiver <-->|"joint trajectory /<br/>joint state"| Arm
-    Receiver -->|"open / close"| Grip
+    Send -->|"targets"| Inbox
+    Inbox -.->|"clock check"| Send
+    Inbox -->|"right hand"| Servo
+    Inbox -->|"left hand"| GCmd
+    Servo <-->|"where is it? safe?"| MoveIt
+    Servo <-->|"joint commands"| URD
+    GCmd -->|"open / close"| RQD
     classDef ours fill:#dbeafe,stroke:#2563eb,color:#000
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class Sender,Receiver ours
-    class Cam,MP,MoveIt,Arm,Grip lib
+    class Track,Map,Send,Inbox,Servo,GCmd ours
+    class Cam,MoveIt,URD,Arm,RQD,Hand lib
 ```
 
-Our code is two programs. The **sender** turns camera frames into hand motion. The **receiver**
-checks it and runs the arm servo. Every arrow that crosses the workstation/segbot boundary or
-touches MoveIt, the arm or the gripper is a ROS 1 topic or service; the ROS master runs on segbot.
-The dashed arrows are the clock handshake that lets segbot judge how old a target is
-(section 5). Section 3 opens each program.
+| Module | Runs on | Job in one line |
+| --- | --- | --- |
+| RealSense camera | workstation | Color and depth images of your hands |
+| Hand tracker | workstation | Finds each hand with MediaPipe: left or right, OPEN or FIST, palm position in meters |
+| Motion mapper | workstation | Right palm change since the gesture began → how the robot should move |
+| Sender | workstation | Sends the right and left targets to segbot; answers segbot's clock check |
+| Target inbox | segbot | Accepts only valid, in-order, fresh targets; forgets them after 200 ms of silence |
+| Arm servo | segbot | Every 20 ms moves the arm a small, speed-limited step toward the right-hand target |
+| Gripper command | segbot | Opens or closes the Hand-E from the left hand |
+| MoveIt | segbot | Answers the arm servo: where the gripper is for given joint angles, and whether a pose collides |
+| UR driver | segbot | Passes joint commands to the UR5e and reports its joint state |
+| Robotiq driver | segbot | Passes open and close commands to the Hand-E |
+
+Sender, target inbox, arm servo and gripper command are two programs: the **sender** on the
+workstation and the **receiver** on segbot. All arrows between programs are ROS 1 topics or
+services; the ROS master runs on segbot. The clock check exists only so segbot can tell how old
+a target is (section 5). Sections 3 to 5 explain each module.
 
 ### Terms
 
