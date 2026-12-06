@@ -189,22 +189,16 @@ def message(side, **fields):
     return Message(data=json.dumps(dict(stamp=time.time_ns(), **fields)))
 
 
-def synchronize(inbox):
-    probe = inbox.probe()["probe"]
-    inbox.clock_reply(Message(data=json.dumps([probe, time.time()])))
-
-
 def test_inbox_accepts_fresh_targets_and_rejects_bad_ones(robot):
     inbox = robot.inbox
-    inbox.receive(message("left", closure=1), "left")
-    assert robot.accepted == []  # No clock estimate yet.
-    synchronize(inbox)
     left = message("left", closure=1)
     inbox.receive(left, "left")
     inbox.receive(left, "left")  # Duplicate.
     inbox.receive(message("left", closure=0.5), "left")
     inbox.receive(Message(data=json.dumps(dict(stamp=time.time_ns() - 300_000_000,
                                                closure=0))), "left")  # Too old.
+    inbox.receive(Message(data=json.dumps(dict(stamp=time.time_ns() + 50_000_000,
+                                               closure=0))), "left")  # Clocks not in sync.
     inbox.receive(message("right", mode="OPEN", translation=[0, 0, float("inf")],
                           rotation=[0, 0, 0, 1]), "right")
     inbox.receive(message("right", mode="OPEN", translation=[0, 0, 0],
@@ -218,7 +212,6 @@ def test_inbox_expires_each_side_and_resets_on_mode_change(robot):
     inbox = robot.inbox
     run(robot, open_target([0, 0, 0]), 1)
     assert robot.arm.anchor is not None
-    synchronize(inbox)  # After the cycles: the fake clock moves without the wall clock.
     inbox.receive(message("right", mode="FIST", translation=[0, 0, 0],
                           rotation=[0, 0, 0, 1]), "right")
     assert robot.arm.anchor is None  # Mode change.
@@ -229,61 +222,7 @@ def test_inbox_expires_each_side_and_resets_on_mode_change(robot):
     assert inbox.latest == {} and robot.left_timeouts == [robot.now]
 
 
-class FakeClocks:
-    """Monotonic and wall clocks for ClockSync. Workstation wall = segbot wall - offset."""
-
-    def __init__(self, target_inbox, monkeypatch, offset=0.5):
-        self.mono, self.wall, self.offset = 1000.0, 1.7e9, offset
-        monkeypatch.setattr(target_inbox, "clocks", lambda: (self.mono, self.wall))
-
-    def advance(self, seconds):
-        self.mono += seconds
-        self.wall += seconds
-
-    def round_trip(self, clock, seconds):
-        probe = clock.probe()
-        self.advance(seconds / 2)
-        remote = self.wall - self.offset
-        self.advance(seconds / 2)
-        clock.reply(probe, remote)
-
-
-def test_clock_survives_slow_replies_and_follows_clock_changes(robot, monkeypatch):
-    target_inbox = sys.modules["target_inbox"]
-    fake = FakeClocks(target_inbox, monkeypatch)
-    clock = target_inbox.ClockSync()
-    fake.round_trip(clock, 0.002)
-    offset, uncertainty = clock.valid()
-    assert abs(offset - 0.5) < 1e-6 and abs(uncertainty - 0.002) < 1e-6
-
-    # 10 s of slow replies (40 per second) only widen the uncertainty.
-    for _ in range(400):
-        fake.round_trip(clock, 0.025)
-    offset, uncertainty = clock.valid()
-    assert abs(offset - 0.5) < 1e-6 and abs(uncertainty - (0.002 + 10 * 500e-6)) < 1e-6
-
-    # A less precise reply that agrees does not replace the estimate; a more precise one does.
-    fake.round_trip(clock, 0.018)
-    assert clock.valid()[1] < 0.010
-    fake.round_trip(clock, 0.001)
-    assert abs(clock.valid()[1] - 0.0015) < 1e-6
-
-    # The workstation clock moved: a disagreeing reply wins.
-    fake.offset = 0.52
-    fake.round_trip(clock, 0.004)
-    assert abs(clock.valid()[0] - 0.52) < 1e-6
-
-    # Without good replies for HOLD seconds the estimate expires.
-    fake.advance(target_inbox.HOLD)
-    assert clock.valid() is None
-
-
-def test_clock_lost_on_local_wall_step(robot, monkeypatch):
-    target_inbox = sys.modules["target_inbox"]
-    fake = FakeClocks(target_inbox, monkeypatch)
-    clock = target_inbox.ClockSync()
-    fake.round_trip(clock, 0.002)
-    fake.wall += 0.010
-    assert clock.valid() is None
-    fake.round_trip(clock, 0.002)
-    assert clock.valid() is not None
+def test_inbox_accepts_a_stamp_within_the_clock_tolerance(robot):
+    stamp = time.time_ns() + 3_000_000  # 3 ms ahead: residual NTP error.
+    robot.inbox.receive(Message(data=json.dumps(dict(stamp=stamp, closure=1))), "left")
+    assert [side for side, _ in robot.accepted] == ["left"]

@@ -56,6 +56,32 @@ No `source` is needed here: `rospy` is installed in the conda environment.
 
 **Stop:** press `q` in the camera window, then Ctrl+C in segbot terminals 2 and 1.
 
+## Time sync (once)
+
+segbot judges each target's age by comparing its own clock with the workstation's. segbot has no
+internet, so it takes its time from the workstation over NTP.
+
+**Workstation.** Serve NTP to the robot network:
+
+```bash
+sudo apt install chrony
+printf 'allow 10.66.171.0/24\nlocal stratum 10\n' | sudo tee /etc/chrony/conf.d/segbot.conf
+sudo systemctl restart chrony
+sudo ufw allow from 10.66.171.0/24 to any port 123 proto udp
+```
+
+**segbot.** With nothing else running (the first sync can step the clock by seconds):
+
+```bash
+ssh test@10.66.171.191
+printf '[Time]\nNTP=10.66.171.156\n' | sudo tee /etc/systemd/timesyncd.conf
+sudo systemctl restart systemd-timesyncd
+```
+
+**Check (segbot).** `timedatectl | grep synchronized` prints `yes`, and
+`ntpdate -q 10.66.171.156` shows an offset under 0.005 s. `10.66.171.156` is the workstation's
+address (`ip -br addr show enp130s0`); if it changes, update `NTP=` on segbot.
+
 ## Drive the segbot base
 
 Moves segbot's wheels from the keyboard. Separate from hand teleoperation.
@@ -92,7 +118,6 @@ rosrun segbot_bringup teleop_twist_keyboard
 | `--grasp-offset X Y Z` | 0 0 0.15 m | Grasp point in tool0 coordinates. Measure it for your fingers |
 | `--gripper-speed` | 128 | Hand-E speed, 0–255 |
 | `--gripper-force` | 20 | Hand-E force, 0–255 |
-| `--debug-clock` | off | Print every clock round trip |
 
 ### Tuning amplitude and speed
 
@@ -123,10 +148,8 @@ If motion is too quick, lower amplitude first, then add for example
 | `Failed to contact master at [10.66.171.191:11311]` | Terminal 1 stopped, often because its ssh session dropped. Redo steps 4–6. The receiver ignores Ctrl+C here: `pkill -9 -f segbot_receiver.py` |
 | `Group 'manipulator' was not found` / `Robot semantic description not found` | MoveIt is not running. Redo step 4 |
 | Arm does not move | Check that the program is playing on the pendant and terminal 1 printed `Ready to receive control commands`. After a driver restart, stop and play the program again |
-| `Discard ...: clock unavailable` | No clock round trip yet. Check that step 7 runs and the network checks below pass |
-| `Clock lost: ... Replies since: ok 0, slow 0, missing 0, jump 0` | No replies at all: the link is down or the sender stopped. Check the network below |
-| `Clock lost: no round trip under 20 ms for 20.0 s` with many `slow` | Add `--debug-clock` to see round-trip times; check CPU load on both computers |
-| `Discard ...: expired or future timestamp` | Network delay over 200 ms, or a wall clock jumped. Check the network below |
+| `Discard ...: timestamp -N ms old` (negative) | segbot's clock is behind the workstation's. Do the [time sync](#time-sync-once) check |
+| `Discard ...: timestamp N ms old`, N at least 200 | Network delay, or segbot's clock is ahead. Do the time sync check, then the network checks below |
 | `Waiting for the gripper driver` | Nothing subscribes to `/Robotiq2FGripperRobotOutput`. Check the gripper cable (`/dev/ttyACM0`) and redo step 4 |
 | `Stopped: the next pose collides or exceeds a joint limit` | MoveIt rejected the next pose. Move the hand back |
 | `Arm servo paused: ...` | A MoveIt service failed or the controller state is older than 200 ms. Check terminal 1 |

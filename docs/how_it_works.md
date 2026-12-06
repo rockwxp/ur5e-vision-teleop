@@ -39,7 +39,6 @@ flowchart LR
     Tracker -->|"left hand shape"| Pub
     Mapper -->|"hand increment"| Pub
     Pub -->|"right_target, left_target"| Inbox
-    Inbox <-.->|"clock_probe, clock_reply"| Pub
     Inbox -->|"right target"| Servo
     Inbox -->|"left target"| GripCmd
     Servo <-->|"joint angles → tool0 pose, valid?"| MoveIt
@@ -58,8 +57,8 @@ flowchart LR
 | --- | --- | --- |
 | Hand tracker | workstation | Finds both hands in each camera frame: left or right, OPEN or FIST, palm position in meters |
 | Motion mapper | workstation | Right palm movement since the gesture began → hand increment (translation for OPEN, rotation for FIST) |
-| Publisher | workstation | Sends `right_target` and `left_target` with the frame time; answers clock probes |
-| Target inbox | segbot | Accepts only well-formed, in-order targets under 200 ms old; stops a side when its targets stop. Measures the clock difference to judge the age |
+| Publisher | workstation | Sends `right_target` and `left_target`, each stamped with the frame time |
+| Target inbox | segbot | Accepts only well-formed, in-order targets under 200 ms old; stops a side when its targets stop |
 | Arm servo | segbot | Every 20 ms moves the grasp point toward anchor + hand increment, with speed and acceleration limits |
 | Gripper command | segbot | Left hand OPEN/FIST → open or close the Hand-E |
 | MoveIt | segbot | Answers two questions about the UR5e model: where is `tool0` for these joints, and do these joints collide |
@@ -68,7 +67,7 @@ flowchart LR
 
 Every arrow between programs is a ROS 1 topic or service; the one ROS master runs on segbot.
 The sections below open each part: design (2), each program step by step (3), messages (4),
-the clock (5) and safety (6).
+time sync (5) and safety (6).
 
 ### Terms
 
@@ -150,8 +149,6 @@ flowchart LR
     Filter --> Mapper["Motion mapper"]
     Mapper -->|"translation, rotation"| Out
     Out -->|"left_target, right_target"| SB[["segbot"]]
-    SB -->|"clock_probe"| Clock["Clock reply"]
-    Clock -->|"clock_reply"| SB
 ```
 
 | Part | In → out |
@@ -160,7 +157,6 @@ flowchart LR
 | Hand tracker | color image + depth → per hand: Left/Right, OPEN/FIST/UNKNOWN, palm XYZ |
 | Palm filter | right palm XYZ → smoothed XYZ, or nothing for a depth spike |
 | Motion mapper | smoothed palm XYZ → grasp-point translation and rotation since the anchor |
-| Clock reply | probe number → probe number + workstation wall time |
 
 Every camera frame (up to 60 Hz):
 
@@ -210,18 +206,15 @@ flowchart LR
     UR -->|"motion"| Arm["UR5e arm"]
     Grip -->|"position, speed, force"| RQ["Robotiq driver"]
     RQ --> Hand["Hand-E"]
-    Probe["Clock probe, every 25 ms"] -->|"clock_probe"| WS
-    WS -->|"clock_reply"| Inbox
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
     class UR,FK,Valid,Arm,RQ,Hand lib
 ```
 
 | Part | In → out |
 | --- | --- |
-| Target inbox | target messages, clock replies → accepted targets; expires each side after 200 ms |
+| Target inbox | target messages → accepted targets; expires each side after 200 ms |
 | Arm servo | latest right target (inbox), desired joints (UR driver), `tool0` pose and validity (MoveIt) → joint angles to MoveIt; a joint trajectory to the UR driver |
 | Gripper command | left target → Robotiq command when the request changes |
-| Clock probe | every 25 ms → the next probe number (1, 2, 3, ...); the workstation sends it back with its wall time |
 
 All parts run inside the one receiver program on segbot. MoveIt and the UR driver are separate
 ROS programs on segbot, started by the bringup launch. MoveIt only answers the arm servo's
@@ -238,7 +231,7 @@ Accepted only if all hold:
 1. Well formed: right has mode OPEN/FIST, a finite translation and a unit quaternion; left has
    closure 0 or 1.
 2. Newer `stamp` than the last accepted target of that side.
-3. Age on segbot's clock between 0 and 200 ms (section 5).
+3. Age by segbot's wall clock under 200 ms (section 5).
 
 Otherwise it is discarded with a printed reason. A right target with a new mode stops the arm
 first. Accepted targets go to the arm servo (right) or the gripper (left), or are printed as
@@ -300,8 +293,6 @@ frame time in workstation wall-clock nanoseconds.
 | --- | --- | --- | --- |
 | `right_target` | workstation → segbot | camera rate | `{"stamp": 1764950000123456789, "mode": "OPEN", "translation": [-0.01, -0.03, 0.02], "rotation": [0, 0, 0, 1]}` |
 | `left_target` | workstation → segbot | camera rate | `{"stamp": 1764950000123456789, "closure": 1.0}` |
-| `clock_probe` | segbot → workstation | 40 Hz | `{"probe": 812}` |
-| `clock_reply` | workstation → segbot | one per probe | `[812, 1764950000.131]` |
 
 In `right_target`, `translation` (meters) and `rotation` (quaternion `[x, y, z, w]`) are the
 grasp-point motion since the gesture began, in `base_footprint` axes. OPEN sends no rotation
@@ -318,33 +309,28 @@ grasp-point motion since the gesture began, in `base_footprint` axes. OPEN sends
 | MoveIt group `manipulator` | MoveGroupCommander | Joint names and a robot-state template |
 | `/Robotiq2FGripperRobotOutput` | publish | Hand-E position 0 (open) or 255 (closed), speed, force |
 
-## 5. Clock sync
+## 5. Time sync
 
-Each target carries the time its camera frame arrived. segbot discards targets older than
-200 ms, so a target that is late for any reason (a network stall, a busy computer) cannot move
-the arm late. The time on segbot when a target *arrives* cannot show this: a late target looks
-just as new on arrival. Judging the stamp needs the difference between the two computers' wall
-clocks, which are never exactly equal. segbot measures it:
+Each target carries the time its camera frame arrived (`stamp`, workstation wall clock). segbot
+computes age = its wall time − `stamp` and discards targets 200 ms or older, so a target that
+was late on the way (a network stall, a busy computer) cannot move the arm late. The arrival
+time alone cannot show this: a late target looks just as new when it arrives.
 
-1. Every 25 ms segbot sends `clock_probe` with a probe number and remembers when it sent it.
-2. The workstation answers on `clock_reply` with the probe number and its wall time.
-3. Round trips under 20 ms give an estimate: offset = segbot time at mid-trip − workstation
-   time; uncertainty = half the round trip + 1 ms.
-4. An estimate stays usable for 20 s, its uncertainty growing 0.5 ms per second. A more
-   precise or disagreeing estimate replaces it. A step in segbot's own wall clock drops it.
-
-Without a usable estimate, every target is discarded as `clock unavailable`.
+This needs both wall clocks to agree. segbot keeps its clock synchronized to the workstation
+with NTP ([real_robot.md](real_robot.md#time-sync-once)). A stamp more than 5 ms in the future
+means the clocks disagree, and the target is discarded. So a clock error shows up as discarded
+targets, not as late motion.
 
 ## 6. Safety behavior
 
 ### The 200 ms limits
 
-Each compares two times on the same computer's clock.
+Each compares now with an earlier time. Only target age compares the two computers' clocks.
 
 | Check | Where | Age = now − ... | At 200 ms |
 | --- | --- | --- | --- |
 | Frame age | workstation | when the camera frame reached the workstation | Frame not sent |
-| Target age | segbot, on arrival | the target's `stamp` converted to segbot's clock (section 5) | Target discarded |
+| Target age | segbot, on arrival | the target's `stamp` (NTP keeps both clocks equal, section 5) | Target discarded |
 | Target expiry | segbot, every 2 ms and every servo cycle | when segbot accepted the latest target of that side | Right: arm ramps to rest. Left: request forgotten |
 | Controller state | segbot, every servo cycle | when the latest UR controller state arrived | Arm ramps to rest |
 | Gesture gap | workstation | the last right target sent | New anchor |

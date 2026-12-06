@@ -6,8 +6,6 @@ Right hand: OPEN moves the grasp point, FIST rotates it. Left hand: OPEN/FIST op
 segbot runs robot/segbot_receiver.py, which checks every target and moves the robot.
 
 Topics (std_msgs/String with JSON), under /ur5e_teleop/:
-    clock_probe    segbot -> here   probe number
-    clock_reply    here -> segbot   probe number and this computer's wall time
     right_target   here -> segbot   stamp, mode, translation (m), rotation (x, y, z, w):
                                     the grasp-point motion since the gesture began
     left_target    here -> segbot   stamp, closure (0 open, 1 closed)
@@ -69,10 +67,6 @@ class HandSender:
         self.last_right_ns = None
         self.last_shape = None
 
-    def answer_probe(self, message):
-        probe = json.loads(message.data)["probe"]
-        self.publishers["clock_reply"].publish(json.dumps([probe, time.time()]))
-
     def send(self, name, message):
         self.publishers[name].publish(json.dumps(message, allow_nan=False))
 
@@ -115,10 +109,8 @@ def main():
 
     rospy.init_node("ur5e_hand_targets")
     publishers = {name: rospy.Publisher(TOPICS + name, String, queue_size=1, tcp_nodelay=True)
-                  for name in ("clock_reply", "right_target", "left_target")}
+                  for name in ("right_target", "left_target")}
     sender = HandSender(publishers)
-    rospy.Subscriber(TOPICS + "clock_probe", String, sender.answer_probe, queue_size=1,
-                     tcp_nodelay=True)
 
     def process(frame):
         if rospy.is_shutdown():

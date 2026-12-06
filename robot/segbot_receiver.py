@@ -12,10 +12,8 @@ Copy all .py files in this folder to segbot. The workstation runs vision_teleop.
 from __future__ import print_function
 
 import argparse
-import json
 import sys
 import threading
-import time
 
 import moveit_commander
 import numpy
@@ -28,7 +26,6 @@ from servo_math import GraspServo
 from target_inbox import TargetInbox, describe
 
 TOPICS = "/ur5e_teleop/"  # Must match src/vision_teleop/real_robot.py.
-PROBE_PERIOD = 0.025  # seconds between clock probes
 
 
 class HandEGripper(object):
@@ -76,7 +73,6 @@ def parse_arguments():
     add("--rate", type=float, default=50.0, help="Arm command rate, Hz (default: 50)")
     add("--gripper-speed", type=int, default=128, help="Hand-E speed, 0-255 (default: 128)")
     add("--gripper-force", type=int, default=20, help="Hand-E force, 0-255 (default: 20)")
-    add("--debug-clock", action="store_true", help="Print clock round-trip statistics every 5 s")
     args = parser.parse_args(rospy.myargv()[1:])
     limits = (args.max_speed, args.max_angular_speed, args.max_accel, args.max_angular_accel,
               args.max_joint_speed)
@@ -136,23 +132,12 @@ def main():
         start_thread(arm.run, inbox)
     start_thread(inbox.watchdog, rospy.is_shutdown)
 
-    probe_topic = rospy.Publisher(TOPICS + "clock_probe", String, queue_size=1, tcp_nodelay=True)
-    rospy.Subscriber(TOPICS + "clock_reply", String, inbox.clock_reply, queue_size=1,
-                     tcp_nodelay=True)
     for side in ("right", "left"):
         rospy.Subscriber(TOPICS + side + "_target", String, inbox.receive, callback_args=side,
                          queue_size=1, tcp_nodelay=True)
     print("Arm modes:", sorted(modes) or "preview only", "| gripper:",
           "on" if gripper else "preview only", "| grasp offset:", args.grasp_offset)
-
-    # Probe the clock. The workstation answers on clock_reply (see target_inbox.ClockSync).
-    next_report = time.time() + 5
-    while not rospy.is_shutdown():
-        if args.debug_clock and time.time() >= next_report:
-            print("Clock round trips (5 s): %s" % inbox.clock_report())
-            next_report += 5
-        probe_topic.publish(json.dumps(inbox.probe()))
-        time.sleep(PROBE_PERIOD)
+    rospy.spin()
 
 if __name__ == "__main__":
     main()

@@ -15,7 +15,7 @@ src/vision_teleop/                 Workstation
 robot/                             segbot. Copy the whole folder after any change
   segbot_receiver.py               Entry point: ROS node ur5e_teleop_receiver, options,
                                    pose publisher, HandEGripper
-  target_inbox.py                  Target inbox: TargetInbox, ClockSync, target parsing
+  target_inbox.py                  Target inbox: TargetInbox, target parsing
   arm_servo.py                     Arm servo: ArmServo (ROS side of the servo loop)
   servo_math.py                    UR5e kinematics, GraspServo limits, trajectory points. No ROS
 tests/                             Offline tests
@@ -91,7 +91,6 @@ python -m vision_teleop.hands                         # hand preview, q to stop
 | Gesture thresholds | `OPEN_MIN_ANGLE`, `FIST_MAX_ANGLE` in `hands.py` |
 | Which hand does what | `select_control_hand`, `select_gripper_closure` in `hands.py` |
 | A topic, a message field or the 200 ms timeout | `real_robot.py` and `robot/` together |
-| Clock sync constants | Top of `target_inbox.py` |
 | Safety limits of the options | `parse_arguments` in `segbot_receiver.py` (say so in the commit) |
 
 ## Tests
@@ -99,7 +98,7 @@ python -m vision_teleop.hands                         # hand preview, q to stop
 | File | Covers |
 | --- | --- |
 | `test_servo_math.py` | UR5e Jacobian, OPEN/FIST servo convergence, speed and acceleration limits |
-| `test_segbot_receiver.py` | Target checks, clock sync, servo loop with stub ROS and a simulated controller |
+| `test_segbot_receiver.py` | Target checks, servo loop with stub ROS and a simulated controller |
 | `test_real_robot.py` | Hand motion messages, and that segbot motion follows the hand wherever it anchors |
 | `test_smoothing.py` | Palm filter |
 | `test_simulation_stream.py` | Simulation link |
