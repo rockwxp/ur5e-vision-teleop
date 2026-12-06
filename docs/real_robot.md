@@ -18,7 +18,7 @@ sudo ethtool --set-eee enp130s0 eee off
 **2. Workstation, only if `robot/` changed.** Copy the code to segbot:
 
 ```bash
-scp robot/*.py test@10.66.171.191:~/ur5e-vision-teleop/robot/
+scp robot/* test@10.66.171.191:~/ur5e-vision-teleop/robot/
 ```
 
 **3. Teach pendant.** Power on the arm and release the brakes.
@@ -55,6 +55,27 @@ python -m vision_teleop.real_robot
 No `source` is needed here: `rospy` is installed in the conda environment.
 
 **Stop:** press `q` in the camera window, then Ctrl+C in segbot terminals 2 and 1.
+
+## Try the MoveIt Servo arm (trial)
+
+Same steps as [Run](#run), plus one segbot terminal before step 6.
+
+**segbot, terminal 3.** Start MoveIt Servo. Leave it running:
+
+```bash
+ssh test@10.66.171.191
+source ~/catkin_ws/devel/setup.bash
+roslaunch ~/ur5e-vision-teleop/robot/moveit_servo.launch
+```
+
+**segbot, terminal 2 (step 6).** Add `--arm moveit_servo`, start slow and in preview first:
+
+```bash
+python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py --arm moveit_servo
+python -Bu ~/ur5e-vision-teleop/robot/segbot_receiver.py --arm moveit_servo --enable-open --max-speed 0.05
+```
+
+Compare with the default arm: smoothness, lag, and stopping when the hand leaves the camera.
 
 ## Time sync (once)
 
@@ -115,6 +136,7 @@ rosrun segbot_bringup teleop_twist_keyboard
 | `--max-angular-accel` | 120 deg/s² | Rotation acceleration |
 | `--max-joint-speed` | 1.0 rad/s | Any joint (at most 2.0) |
 | `--rate` | 50 Hz | Arm command rate (10–125) |
+| `--arm` | `custom` | `moveit_servo` uses MoveIt Servo instead ([trial](#try-the-moveit-servo-arm-trial)); `--max-joint-speed` then does not apply |
 | `--grasp-offset X Y Z` | 0 0 0.15 m | Grasp point in tool0 coordinates. Measure it for your fingers |
 | `--gripper-speed` | 128 | Hand-E speed, 0–255 |
 | `--gripper-force` | 20 | Hand-E force, 0–255 |

@@ -29,7 +29,7 @@ The base conda Python has no pytest. The Isaac venv is for simulation only.
   without saying so explicitly.
 - I run everything on segbot myself (`ssh test@10.66.171.191`); there is no key access from
   here. After a change in `robot/`, tell me to copy the whole folder:
-  `scp robot/*.py test@10.66.171.191:~/ur5e-vision-teleop/robot/`.
+  `scp robot/* test@10.66.171.191:~/ur5e-vision-teleop/robot/`.
 - Passing offline tests do not prove the robot is safe. New versions start in preview mode.
 
 Learning notes and exercises go to ../robotics-ai-notes, never into this repo.

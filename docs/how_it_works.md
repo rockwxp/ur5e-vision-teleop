@@ -259,6 +259,19 @@ first. Accepted targets go to the arm servo (right) or the gripper (left), or ar
 **Ramp to rest** is a one-point trajectory: velocity zero at 0.15 s, slowing down evenly from the
 current joint velocity. It is sent whenever the servo stops on purpose.
 
+#### Arm servo with MoveIt Servo (trial)
+
+`--arm moveit_servo` replaces steps 2, 3 and 7–9 with MoveIt Servo, an existing ROS node:
+
+1. Read `tool0` from tf (older than 200 ms → pause); add the grasp offset.
+2. Store the anchor, compute the desired pose and the limited grasp-point velocity as above.
+3. Publish it as a `tool0` twist on `/ur5e_teleop/servo_twist`.
+
+MoveIt Servo turns the twist into joint trajectories for the same UR controller: Jacobian,
+slowing down near singularities, joint limits and collision checks. It stops the arm when
+twists stop for 0.1 s. Joint speed is capped by MoveIt's `joint_limits.yaml` (1 rad/s), not by
+`--max-joint-speed`.
+
 #### Gripper
 
 Each accepted left target sets open or close. A command goes to the Hand-E only when the request
