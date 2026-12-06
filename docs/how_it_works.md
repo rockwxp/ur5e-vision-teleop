@@ -23,6 +23,8 @@ flowchart LR
         Grip["Hand-E gripper<br/>(Robotiq driver)"]
     end
     Sender -->|"hand motion"| Receiver
+    Receiver -.->|"clock probe"| Sender
+    Sender -.->|"clock reply"| Receiver
     Receiver <-->|"FK, collision check"| MoveIt
     Receiver <-->|"joint trajectory /<br/>joint state"| Arm
     Receiver -->|"open / close"| Grip
@@ -35,7 +37,8 @@ flowchart LR
 Our code is two programs. The **sender** turns camera frames into hand motion. The **receiver**
 checks it and runs the arm servo. Every arrow that crosses the workstation/segbot boundary or
 touches MoveIt, the arm or the gripper is a ROS 1 topic or service; the ROS master runs on segbot.
-The two programs also exchange a small clock handshake (section 5). Section 3 opens each program.
+The dashed arrows are the clock handshake that lets segbot judge how old a target is
+(section 5). Section 3 opens each program.
 
 ### Terms
 
@@ -157,24 +160,33 @@ Example: open hand 1 cm right → grasp point 1 cm along −X. Fist 1 cm right �
 ```mermaid
 flowchart LR
     WS[["workstation"]] -->|"right_target, left_target"| Inbox["Target inbox"]
-    Inbox -->|"latest right target"| Servo["Arm servo, 20 ms"]
-    Inbox -->|"left target"| Grip["Gripper command"]
-    Servo <-->|"FK, collision check"| MoveIt["MoveIt"]
-    Servo -->|"joint trajectory"| UR["UR driver"]
-    UR -->|"desired joints"| Servo
-    Grip -->|"open / close"| RQ["Robotiq driver"]
-    Probe["Clock probe, 25 ms"] -->|"clock_probe"| WS
+    Inbox -->|"latest right target"| Servo["Arm servo, every 20 ms"]
+    Inbox -->|"latest left target"| Grip["Gripper command"]
+    UR["UR driver<br/>(trajectory controller)"] -->|"desired joint angles<br/>and velocities"| Servo
+    Servo -->|"joint angles"| FK["MoveIt<br/>/compute_fk"]
+    FK -->|"tool0 pose"| Servo
+    Servo -->|"joint angles at the<br/>end of the command"| Valid["MoveIt<br/>/check_state_validity"]
+    Valid -->|"valid or not"| Servo
+    Servo -->|"two-point joint trajectory,<br/>or ramp to rest"| UR
+    UR -->|"motion"| Arm["UR5e arm"]
+    Grip -->|"position, speed, force"| RQ["Robotiq driver"]
+    RQ --> Hand["Hand-E"]
+    Probe["Clock probe, every 25 ms"] -->|"clock_probe"| WS
     WS -->|"clock_reply"| Inbox
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class MoveIt,UR,RQ lib
+    class UR,FK,Valid,Arm,RQ,Hand lib
 ```
 
 | Part | In → out |
 | --- | --- |
 | Target inbox | target messages, clock replies → accepted targets; expires each side after 200 ms |
-| Arm servo | latest right target, desired joints, FK → joint trajectory, or ramp to rest |
+| Arm servo | latest right target (inbox), desired joints (UR driver), `tool0` pose and validity (MoveIt) → joint angles to MoveIt; a joint trajectory to the UR driver |
 | Gripper command | left target → Robotiq command when the request changes |
-| Clock probe | every 25 ms → probe number for the workstation to answer |
+| Clock probe | every 25 ms → the next probe number (1, 2, 3, ...); the workstation sends it back with its wall time |
+
+All parts run inside the one receiver program on segbot. MoveIt and the UR driver are separate
+ROS programs on segbot, started by the bringup launch. MoveIt only answers the arm servo's
+questions; it never commands the arm.
 
 Who enforces what: speed, acceleration and joint-speed limits are this project's servo math;
 collision and joint-limit checks are MoveIt services; the UR control box keeps its own safety
@@ -207,8 +219,13 @@ first. Accepted targets go to the arm servo (right) or the gripper (left), or ar
 7. Joint velocities from the Jacobian of our own UR5e model (damped least squares); all scaled
    down together if one joint exceeds the joint-speed limit.
 8. MoveIt checks the joints at the end of the command. Collision or joint limit → ramp to rest.
-9. Send a two-point trajectory: keep this velocity for 0.10 s, at rest at 0.25 s. The next
-   cycle's trajectory replaces it.
+9. Send a two-point trajectory to the UR driver. Point 1, at 0.10 s: joints where this velocity
+   takes them, still moving at it. Point 2, at 0.25 s: velocity zero, slowing down evenly from
+   point 1. The controller follows it from the arm's current state. 20 ms later the next
+   cycle's trajectory replaces it, so point 2 is reached only if no new command comes.
+
+**Ramp to rest** is a one-point trajectory: velocity zero at 0.15 s, slowing down evenly from the
+current joint velocity. It is sent whenever the servo stops on purpose.
 
 #### Gripper
 
@@ -280,6 +297,22 @@ clocks, which are never exactly equal. segbot measures it:
 Without a usable estimate, every target is discarded as `clock unavailable`.
 
 ## 6. Safety behavior
+
+### The 200 ms limits
+
+Each compares two times on the same computer's clock.
+
+| Check | Where | Age = now − ... | At 200 ms |
+| --- | --- | --- | --- |
+| Frame age | workstation | when the camera frame reached the workstation | Frame not sent |
+| Target age | segbot, on arrival | the target's `stamp` converted to segbot's clock (section 5) | Target discarded |
+| Target expiry | segbot, every 2 ms and every servo cycle | when segbot accepted the latest target of that side | Right: arm ramps to rest. Left: request forgotten |
+| Controller state | segbot, every servo cycle | when the latest UR controller state arrived | Arm ramps to rest |
+| Gesture gap | workstation | the last right target sent | New anchor |
+
+Target age catches a target that was late on the way. Target expiry catches targets that stop
+coming. 200 ms is a chosen value: at the default 0.10 m/s it is 2 cm of motion.
+
 
 | Event | Result |
 | --- | --- |
