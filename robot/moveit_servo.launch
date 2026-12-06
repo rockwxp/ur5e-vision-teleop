@@ -18,7 +18,7 @@
       publish_joint_velocities: true
       publish_joint_accelerations: false
       move_group_name: manipulator
-      planning_frame: world
+      planning_frame: base_footprint
       ee_frame_name: tool0
       robot_link_command_frame: base_footprint
       incoming_command_timeout: 0.1
