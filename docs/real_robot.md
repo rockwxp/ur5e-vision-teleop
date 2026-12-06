@@ -56,6 +56,26 @@ No `source` is needed here: `rospy` is installed in the conda environment.
 
 **Stop:** press `q` in the camera window, then Ctrl+C in segbot terminals 2 and 1.
 
+## Drive the segbot base
+
+Moves segbot's wheels from the keyboard. Separate from hand teleoperation.
+
+**segbot, terminal A.** Start navigation:
+
+```bash
+ssh test@10.66.171.191
+source ~/catkin_ws/devel/setup.bash
+roslaunch segbot_navigation navigation_bu_mapping.launch
+```
+
+**segbot, terminal B.** Drive with the keys the program prints:
+
+```bash
+ssh test@10.66.171.191
+source ~/catkin_ws/devel/setup.bash
+rosrun segbot_bringup teleop_twist_keyboard
+```
+
 ## Receiver options
 
 | Option | Default | Meaning |
