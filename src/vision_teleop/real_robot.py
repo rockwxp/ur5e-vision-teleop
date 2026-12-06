@@ -6,9 +6,10 @@ Right hand: OPEN moves the grasp point, FIST rotates it. Left hand: OPEN/FIST op
 segbot runs robot/segbot_receiver.py, which checks every target and moves the robot.
 
 Topics (std_msgs/String with JSON), under /ur5e_teleop/:
-    current_pose   segbot -> here   measured grasp-point pose and a clock probe
+    clock_probe    segbot -> here   probe number
     clock_reply    here -> segbot   probe number and this computer's wall time
-    right_target   here -> segbot   stamp, mode, position (m), orientation (x, y, z, w)
+    right_target   here -> segbot   stamp, mode, translation (m), rotation (x, y, z, w):
+                                    the grasp-point motion since the gesture began
     left_target    here -> segbot   stamp, closure (0 open, 1 closed)
 """
 
@@ -42,13 +43,6 @@ def configure_ros_network():
             os.environ["ROS_IP"] = route.getsockname()[0]
 
 
-def quaternion_to_matrix(quaternion):
-    axis, w = numpy.asarray(quaternion[:3], float), float(quaternion[3])
-    length = numpy.linalg.norm(axis)
-    vector = axis * (2 * numpy.arctan2(length, w) / length) if length > 1e-12 else numpy.zeros(3)
-    return cv2.Rodrigues(vector)[0]
-
-
 def matrix_to_quaternion(matrix):
     vector = cv2.Rodrigues(matrix)[0].ravel()
     angle = numpy.linalg.norm(vector)
@@ -57,20 +51,11 @@ def matrix_to_quaternion(matrix):
     return [*axis.tolist(), float(numpy.cos(angle / 2))]
 
 
-def right_target(hand, pose, control):
-    """Map the right hand onto the measured grasp-point pose."""
-    target = control.update([hand], numpy.asarray(pose["position"]),
-                            quaternion_to_matrix(pose["orientation"]))
-    return {"mode": target["mode"], "position": target["position_meters"].tolist(),
-            "orientation": matrix_to_quaternion(target["orientation_matrix"])}
-
-
-def pose_is_fresh(pose):
-    """True when segbot's pose is less than 200 ms old on segbot's clock."""
-    if not pose or pose["offset"] is None:
-        return False  # The clocks are not synchronized yet.
-    age = time.time() + pose["offset"] - pose["read_at"]
-    return -pose["error"] <= age < 0.2 - pose["error"]
+def right_target(hand, control):
+    """Return the grasp-point motion since the anchor for the right hand."""
+    step = control.increment([hand])
+    return {"mode": step["mode"], "translation": step["translation_meters"].tolist(),
+            "rotation": matrix_to_quaternion(step["rotation_matrix"])}
 
 
 class HandSender:
@@ -81,14 +66,12 @@ class HandSender:
         self.tracker = HandTracker()
         self.control = RightHandPoseControl(rotation_gain_radians_per_meter=FIST_GAIN)
         self.palm = PalmFilter()
-        self.latest_pose = None
         self.last_right_ns = None
         self.last_shape = None
 
-    def receive_pose(self, message):
-        pose = json.loads(message.data)
-        self.publishers["clock_reply"].publish(json.dumps([pose["probe"], time.time()]))
-        self.latest_pose = pose
+    def answer_probe(self, message):
+        probe = json.loads(message.data)["probe"]
+        self.publishers["clock_reply"].publish(json.dumps([probe, time.time()]))
 
     def send(self, name, message):
         self.publishers[name].publish(json.dumps(message, allow_nan=False))
@@ -108,9 +91,8 @@ class HandSender:
             if closure is not None:
                 self.send("left_target", {"stamp": stamp, "closure": closure})
             hand = self.smoothed(select_control_hand(hands), frame["received_at_ns"])
-            if hand and pose_is_fresh(self.latest_pose):
-                self.send("right_target", {"stamp": stamp,
-                                           **right_target(hand, self.latest_pose, self.control)})
+            if hand:
+                self.send("right_target", {"stamp": stamp, **right_target(hand, self.control)})
                 self.last_right_ns = frame["received_at_ns"]
         return self.tracker.draw_frame(frame)
 
@@ -135,7 +117,7 @@ def main():
     publishers = {name: rospy.Publisher(TOPICS + name, String, queue_size=1, tcp_nodelay=True)
                   for name in ("clock_reply", "right_target", "left_target")}
     sender = HandSender(publishers)
-    rospy.Subscriber(TOPICS + "current_pose", String, sender.receive_pose, queue_size=1,
+    rospy.Subscriber(TOPICS + "clock_probe", String, sender.answer_probe, queue_size=1,
                      tcp_nodelay=True)
 
     def process(frame):

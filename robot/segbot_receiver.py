@@ -23,12 +23,12 @@ import rospy
 from robotiq_2f_gripper_control.msg import Robotiq2FGripper_robot_output
 from std_msgs.msg import String
 
-from arm_servo import FRAME, ArmServo
-from servo_math import GraspServo, quaternion_matrix
+from arm_servo import ArmServo
+from servo_math import GraspServo
 from target_inbox import TargetInbox, describe
 
 TOPICS = "/ur5e_teleop/"  # Must match src/vision_teleop/real_robot.py.
-POSE_PERIOD = 0.025  # seconds
+PROBE_PERIOD = 0.025  # seconds between clock probes
 
 
 class HandEGripper(object):
@@ -106,7 +106,6 @@ def main():
     group = moveit_commander.MoveGroupCommander("manipulator")
     if group.get_end_effector_link() != "tool0":
         raise RuntimeError("Expected the MoveIt end effector tool0")
-    group.set_pose_reference_frame(FRAME)
 
     modes = set(mode for mode, enabled in (("OPEN", args.enable_open),
                                            ("FIST", args.enable_fist)) if enabled)
@@ -137,7 +136,7 @@ def main():
         start_thread(arm.run, inbox)
     start_thread(inbox.watchdog, rospy.is_shutdown)
 
-    pose_topic = rospy.Publisher(TOPICS + "current_pose", String, queue_size=1, tcp_nodelay=True)
+    probe_topic = rospy.Publisher(TOPICS + "clock_probe", String, queue_size=1, tcp_nodelay=True)
     rospy.Subscriber(TOPICS + "clock_reply", String, inbox.clock_reply, queue_size=1,
                      tcp_nodelay=True)
     for side in ("right", "left"):
@@ -146,29 +145,14 @@ def main():
     print("Arm modes:", sorted(modes) or "preview only", "| gripper:",
           "on" if gripper else "preview only", "| grasp offset:", args.grasp_offset)
 
-    # Publish the measured grasp-point pose. The workstation maps hand motion onto it.
+    # Probe the clock. The workstation answers on clock_reply (see target_inbox.ClockSync).
     next_report = time.time() + 5
-    slowest_read = 0.0
     while not rospy.is_shutdown():
         if args.debug_clock and time.time() >= next_report:
-            print("Clock round trips (5 s): %s | slowest pose read %.1f ms"
-                  % (inbox.clock_report(), 1000 * slowest_read))
+            print("Clock round trips (5 s): %s" % inbox.clock_report())
             next_report += 5
-            slowest_read = 0.0
-        read_at = time.time()
-        measured = group.get_current_pose()
-        slowest_read = max(slowest_read, time.time() - read_at)
-        if measured.header.frame_id != FRAME:
-            raise RuntimeError("Expected poses in " + FRAME)
-        p, q = measured.pose.position, measured.pose.orientation
-        orientation = [q.x, q.y, q.z, q.w]
-        position = numpy.array([p.x, p.y, p.z]) + quaternion_matrix(orientation).dot(
-            args.grasp_offset)
-        message = inbox.probe()
-        message.update(read_at=read_at, position=position.tolist(), orientation=orientation)
-        pose_topic.publish(json.dumps(message, allow_nan=False))
-        time.sleep(POSE_PERIOD)
-
+        probe_topic.publish(json.dumps(inbox.probe()))
+        time.sleep(PROBE_PERIOD)
 
 if __name__ == "__main__":
     main()

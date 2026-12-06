@@ -152,7 +152,7 @@ class ArmServo(object):
             generation, anchor, target = self.generation, self.anchor, entry[1]
 
         mode = target["mode"]
-        request = target["position"] if mode == "OPEN" else target["orientation"]
+        request = target["translation"] if mode == "OPEN" else target["rotation"]
         q, qd = self.desired_joints(feedback[1])
         q = q + qd * min(monotonic() - feedback[0], TIMEOUT)  # The state topic can lag.
         tool_position, tool_rotation = self.tool_pose(q)

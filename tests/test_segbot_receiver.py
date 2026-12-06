@@ -137,7 +137,7 @@ def run(robot, target, cycles):
 
 
 def open_target(position):
-    return dict(mode="OPEN", position=position, orientation=[0, 0, 0, 1])
+    return dict(mode="OPEN", translation=position, rotation=[0, 0, 0, 1])
 
 
 def test_open_moves_continuously_to_the_target(robot):
@@ -154,10 +154,10 @@ def test_open_moves_continuously_to_the_target(robot):
 
 def test_fist_rotates_about_a_fixed_grasp_point(robot):
     start = robot.grasp_position()
-    run(robot, dict(mode="FIST", position=[0, 0, 0], orientation=[0, 0, 0, 1]), 1)
+    run(robot, dict(mode="FIST", translation=[0, 0, 0], rotation=[0, 0, 0, 1]), 1)
     half = numpy.deg2rad(20.0) / 2
-    run(robot, dict(mode="FIST", position=[0, 0, 0],
-                    orientation=[0.0, 0.0, numpy.sin(half), numpy.cos(half)]), 150)
+    run(robot, dict(mode="FIST", translation=[0, 0, 0],
+                    rotation=[0.0, 0.0, numpy.sin(half), numpy.cos(half)]), 150)
     assert numpy.linalg.norm(robot.grasp_position() - start) < 0.003
     assert len(robot.commands) > 30
 
@@ -205,10 +205,12 @@ def test_inbox_accepts_fresh_targets_and_rejects_bad_ones(robot):
     inbox.receive(message("left", closure=0.5), "left")
     inbox.receive(Message(data=json.dumps(dict(stamp=time.time_ns() - 300_000_000,
                                                closure=0))), "left")  # Too old.
-    inbox.receive(message("right", mode="OPEN", position=[0, 0, float("inf")],
-                          orientation=[0, 0, 0, 1]), "right")
-    inbox.receive(message("right", mode="OPEN", position=[0, 0, 0],
-                          orientation=[0, 0, 0, 1]), "right")
+    inbox.receive(message("right", mode="OPEN", translation=[0, 0, float("inf")],
+                          rotation=[0, 0, 0, 1]), "right")
+    inbox.receive(message("right", mode="OPEN", translation=[0, 0, 0],
+                          rotation=[0, 0, 0, 2]), "right")  # Not a unit quaternion.
+    inbox.receive(message("right", mode="OPEN", translation=[0, 0, 0],
+                          rotation=[0, 0, 0, 1]), "right")
     assert [side for side, _ in robot.accepted] == ["left", "right"]
 
 
@@ -217,8 +219,8 @@ def test_inbox_expires_each_side_and_resets_on_mode_change(robot):
     run(robot, open_target([0, 0, 0]), 1)
     assert robot.arm.anchor is not None
     synchronize(inbox)  # After the cycles: the fake clock moves without the wall clock.
-    inbox.receive(message("right", mode="FIST", position=[0, 0, 0],
-                          orientation=[0, 0, 0, 1]), "right")
+    inbox.receive(message("right", mode="FIST", translation=[0, 0, 0],
+                          rotation=[0, 0, 0, 1]), "right")
     assert robot.arm.anchor is None  # Mode change.
     inbox.receive(message("left", closure=0), "left")
     robot.now += 0.25

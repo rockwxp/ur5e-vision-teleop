@@ -84,8 +84,9 @@ def desired_grasp_pose(mode, anchor, origin, request):
     """Apply the hand change since the anchor to the anchored grasp-point pose.
 
     anchor is (position, rotation) of the measured grasp point when the mode began.
-    origin and request are workstation targets: a position for OPEN and an x, y, z, w
-    quaternion for FIST. Only their difference moves the arm.
+    origin and request are hand motions from the workstation: a translation for OPEN and an
+    x, y, z, w rotation for FIST. Only their difference moves the arm, so it does not matter
+    where the workstation's gesture began.
     """
     position, rotation = anchor
     if mode == "OPEN":

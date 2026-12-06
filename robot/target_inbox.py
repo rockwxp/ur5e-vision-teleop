@@ -140,21 +140,21 @@ def parse_target(side, data):
         if type(target["closure"]) not in (float, int) or target["closure"] not in (0, 1):
             raise ValueError("invalid closure")
         return target
-    position = numpy.asarray(target["position"], dtype=float)
-    rotation = numpy.asarray(target["orientation"], dtype=float)
-    if (target["mode"] not in ("OPEN", "FIST") or position.shape != (3,)
-            or rotation.shape != (4,) or not numpy.isfinite(position).all()
+    translation = numpy.asarray(target["translation"], dtype=float)
+    rotation = numpy.asarray(target["rotation"], dtype=float)
+    if (target["mode"] not in ("OPEN", "FIST") or translation.shape != (3,)
+            or rotation.shape != (4,) or not numpy.isfinite(translation).all()
             or not numpy.isfinite(rotation).all()
             or abs(numpy.linalg.norm(rotation) - 1) > 1e-4):
-        raise ValueError("invalid pose")
+        raise ValueError("invalid motion")
     return target
 
 
 def describe(side, target):
     if side == "left":
         return "close gripper" if target["closure"] else "open gripper"
-    return "%s grasp position %s orientation %s" % (
-        target["mode"], target["position"], target["orientation"])
+    return "%s translation %s rotation %s" % (
+        target["mode"], target["translation"], target["rotation"])
 
 
 class TargetInbox(object):
@@ -176,12 +176,10 @@ class TargetInbox(object):
         self.last_stamp = {}
 
     def probe(self):
-        """Return clock fields for the next pose message."""
+        """Return the next clock probe message."""
         with self.lock:
-            probe = self.clock.probe()
-            estimate = self.clock.valid()
-            return dict(probe=probe, offset=estimate[0] if estimate else None,
-                        error=estimate[1] if estimate else None)
+            self.clock.valid()  # Reports a lost clock even while no targets arrive.
+            return dict(probe=self.clock.probe())
 
     def clock_report(self):
         """Return and restart the clock statistics window."""
