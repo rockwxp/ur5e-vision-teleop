@@ -35,6 +35,10 @@ class MoveItServoArm(object):
         self.anchor = None  # (grasp pose, hand target, mode) when this mode began
         self.transforms = tf.TransformListener()
         self.topic = rospy.Publisher(TWIST_TOPIC, TwistStamped, queue_size=1, tcp_nodelay=True)
+        try:
+            self.transforms.waitForTransform(FRAME, "tool0", rospy.Time(0), rospy.Duration(5))
+        except tf.Exception:
+            raise RuntimeError("No tool0 pose on tf: start moveit_servo.launch first")
 
     def publish(self, twist):
         message = TwistStamped()
@@ -67,6 +71,8 @@ class MoveItServoArm(object):
                 return
             target = entry[1]
 
+        if self.topic.get_num_connections() == 0:
+            raise RuntimeError("MoveIt Servo is not running: start moveit_servo.launch")
         mode = target["mode"]
         request = target["translation"] if mode == "OPEN" else target["rotation"]
         position, rotation = self.tool_pose()

@@ -56,6 +56,7 @@ class Robot:
         self.twists = []
         self.now = 100.0
         self.tf_age = 0.0
+        self.servo_connections = 1
 
     def advance(self):
         self.now += DT
@@ -76,27 +77,38 @@ def robot(monkeypatch):
         def __init__(self, *args, **kwargs):
             pass
 
+        def get_num_connections(self):
+            return robot.servo_connections
+
         def publish(self, message):
             linear, angular = message.twist.linear, message.twist.angular
             robot.twists.append(numpy.array([linear.x, linear.y, linear.z,
                                              angular.x, angular.y, angular.z]))
 
     class Listener:
+        def waitForTransform(self, *args):
+            if robot.tf_age is None:
+                raise TfError("base_footprint does not exist")
+
         def getLatestCommonTime(self, *frames):
             return Seconds(robot.now - robot.tf_age)
 
         def lookupTransform(self, *args):
             return list(robot.position), to_quaternion(robot.rotation)
 
+    TfError = type("TfError", (Exception,), {})
+
     def twist_stamped():
         vector = lambda: Message(x=0.0, y=0.0, z=0.0)  # noqa: E731
         return Message(header=Message(), twist=Message(linear=vector(), angular=vector()))
 
-    time_class = type("Time", (), {"now": staticmethod(lambda: Seconds(robot.now))})
+    time_class = type("Time", (), {"now": staticmethod(lambda: Seconds(robot.now)),
+                                   "__init__": lambda self, *a: None})
     stubs = {
-        "rospy": dict(Publisher=Publisher, Time=time_class, is_shutdown=lambda: False,
+        "rospy": dict(Publisher=Publisher, Time=time_class, Duration=lambda seconds: seconds,
+                      is_shutdown=lambda: False,
                       logwarn_throttle=lambda *a: None),
-        "tf": dict(TransformListener=Listener, Exception=type("TfError", (Exception,), {})),
+        "tf": dict(TransformListener=Listener, Exception=TfError),
         "geometry_msgs.msg": dict(TwistStamped=twist_stamped),
     }
     for name, attributes in stubs.items():
@@ -159,4 +171,10 @@ def test_timeout_sends_one_zero_twist_and_clears_the_anchor(robot):
 def test_old_tool_pose_pauses_the_servo(robot):
     robot.tf_age = 0.25
     with pytest.raises(RuntimeError):
+        run(robot, dict(mode="OPEN", translation=[0, 0, 0], rotation=[0, 0, 0, 1]), 1)
+
+
+def test_missing_moveit_servo_pauses_the_servo(robot):
+    robot.servo_connections = 0
+    with pytest.raises(RuntimeError, match="moveit_servo.launch"):
         run(robot, dict(mode="OPEN", translation=[0, 0, 0], rotation=[0, 0, 0, 1]), 1)
