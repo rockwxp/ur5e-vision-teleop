@@ -6,57 +6,69 @@ system; how to run it is in [real_robot.md](real_robot.md), and where the code l
 
 ## 1. System
 
-The **workstation** watches your hands and sends how the right hand moved and whether the left
-hand is open. **segbot**, the computer on the robot, checks each message and moves the arm and
-gripper. Blue boxes are this project's code; grey boxes are existing software and devices.
+The **workstation** watches your hands and sends how the hand moved. **segbot** is the computer
+on the robot: it checks each message and moves the arm and gripper. Blue boxes are this
+project's code; grey boxes are existing software and hardware.
 
 ```mermaid
 flowchart LR
-    subgraph WS["Workstation: sees the hands"]
-        Cam["RealSense camera"] --> Track["Hand tracker<br/>(MediaPipe)"]
-        Track --> Map["Motion mapper"]
-        Map --> Send["Sender"]
+    subgraph WS["Workstation"]
+        Cam["RealSense camera"]
+        subgraph Sender["Teleop sender"]
+            Tracker["Hand tracker<br/>(MediaPipe)"]
+            Mapper["Motion mapper"]
+            Pub["Publisher"]
+        end
     end
-    subgraph SB["segbot: moves the robot"]
-        subgraph RX["Receiver"]
+    subgraph SB["segbot (ROS master)"]
+        subgraph Receiver["Teleop receiver"]
             Inbox["Target inbox"]
             Servo["Arm servo"]
-            GCmd["Gripper command"]
+            GripCmd["Gripper command"]
         end
         MoveIt["MoveIt"]
-        URD["UR driver"] --> Arm["UR5e arm"]
-        RQD["Robotiq driver"] --> Hand["Hand-E gripper"]
+        URD["UR driver"]
+        RQD["Robotiq driver"]
     end
-    Send -->|"targets"| Inbox
-    Inbox -.->|"clock check"| Send
-    Inbox -->|"right hand"| Servo
-    Inbox -->|"left hand"| GCmd
-    Servo <-->|"where is it? safe?"| MoveIt
-    Servo <-->|"joint commands"| URD
-    GCmd -->|"open / close"| RQD
+    subgraph HW["Robot hardware"]
+        Arm["UR control box<br/>+ UR5e arm"]
+        HandE["Hand-E gripper"]
+    end
+    Cam -->|"color + depth"| Tracker
+    Tracker -->|"right palm XYZ"| Mapper
+    Tracker -->|"left hand shape"| Pub
+    Mapper -->|"hand increment"| Pub
+    Pub -->|"right_target, left_target"| Inbox
+    Inbox <-.->|"clock_probe, clock_reply"| Pub
+    Inbox -->|"right target"| Servo
+    Inbox -->|"left target"| GripCmd
+    Servo <-->|"joint angles → tool0 pose, valid?"| MoveIt
+    Servo -->|"joint trajectory"| URD
+    URD -->|"joint state"| Servo
+    URD --> Arm
+    GripCmd -->|"open / close"| RQD
+    RQD --> HandE
     classDef ours fill:#dbeafe,stroke:#2563eb,color:#000
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class Track,Map,Send,Inbox,Servo,GCmd ours
-    class Cam,MoveIt,URD,Arm,RQD,Hand lib
+    class Tracker,Mapper,Pub,Inbox,Servo,GripCmd ours
+    class Cam,MoveIt,URD,RQD,Arm,HandE lib
 ```
 
-| Module | Runs on | Job in one line |
+| Module | Runs on | Job |
 | --- | --- | --- |
-| RealSense camera | workstation | Color and depth images of your hands |
-| Hand tracker | workstation | Finds each hand with MediaPipe: left or right, OPEN or FIST, palm position in meters |
-| Motion mapper | workstation | Right palm change since the gesture began → how the robot should move |
-| Sender | workstation | Sends the right and left targets to segbot; answers segbot's clock check |
-| Target inbox | segbot | Accepts only valid, in-order, fresh targets; forgets them after 200 ms of silence |
-| Arm servo | segbot | Every 20 ms moves the arm a small, speed-limited step toward the right-hand target |
-| Gripper command | segbot | Opens or closes the Hand-E from the left hand |
-| MoveIt | segbot | Answers the arm servo: where the gripper is for given joint angles, and whether a pose collides |
-| UR driver | segbot | Passes joint commands to the UR5e and reports its joint state |
-| Robotiq driver | segbot | Passes open and close commands to the Hand-E |
+| Hand tracker | workstation | Finds both hands in each camera frame: left or right, OPEN or FIST, palm position in meters |
+| Motion mapper | workstation | Right palm movement since the gesture began → hand increment (translation for OPEN, rotation for FIST) |
+| Publisher | workstation | Sends `right_target` and `left_target` with the frame time; answers clock probes |
+| Target inbox | segbot | Accepts only well-formed, in-order targets under 200 ms old; stops a side when its targets stop. Measures the clock difference to judge the age |
+| Arm servo | segbot | Every 20 ms moves the grasp point toward anchor + hand increment, with speed and acceleration limits |
+| Gripper command | segbot | Left hand OPEN/FIST → open or close the Hand-E |
+| MoveIt | segbot | Answers two questions about the UR5e model: where is `tool0` for these joints, and do these joints collide |
+| UR driver | segbot | Executes joint trajectories on the arm and reports joint state |
+| Robotiq driver | segbot | Sends open/close to the Hand-E over USB |
 
-Sender, target inbox, arm servo and gripper command are two programs: the **sender** on the
-workstation and the **receiver** on segbot. All arrows between programs are ROS 1 topics or
-services; the ROS master runs on segbot. The clock check exists only so segbot can tell how old
-a target is (section 5). Sections 3 to 5 explain each module.
+Every arrow between programs is a ROS 1 topic or service; the one ROS master runs on segbot.
+The sections below open each part: design (2), each program step by step (3), messages (4),
+the clock (5) and safety (6).
 
 ### Terms
 
