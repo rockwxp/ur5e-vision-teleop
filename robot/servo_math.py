@@ -138,11 +138,11 @@ class GraspServo(object):
     def grasp_pose(self, tool_position, tool_rotation):
         return tool_position + tool_rotation.dot(self.offset), tool_rotation
 
-    def command(self, q, tool_position, tool_rotation, desired, frame_rotation, dt):
-        """Return six joint velocities that move the grasp point toward desired.
+    def tool_twist(self, tool_position, tool_rotation, desired, dt):
+        """Return the tool0 twist (linear, angular) that moves the grasp point toward desired.
 
-        tool_position and tool_rotation describe tool0 in the planning frame.
-        frame_rotation maps UR base coordinates to the planning frame.
+        The grasp-point velocity is limited in speed and acceleration. tool_position,
+        tool_rotation, desired and the result are in the planning frame.
         """
         grasp_position, _ = self.grasp_pose(tool_position, tool_rotation)
         target_position, target_rotation = desired
@@ -153,20 +153,28 @@ class GraspServo(object):
                             self.angular_deadband)
         linear = _ramp(self.twist[:3], linear, self.max_accel * dt)
         angular = _ramp(self.twist[3:], angular, self.max_angular_accel * dt)
+        self.twist = numpy.concatenate([linear, angular])
         # The grasp point and tool0 share angular velocity. Shift the linear part to tool0.
         lever = tool_rotation.dot(self.offset)
-        tool_twist = numpy.concatenate([linear - numpy.cross(angular, lever), angular])
+        return numpy.concatenate([linear - numpy.cross(angular, lever), angular])
+
+    def command(self, q, tool_position, tool_rotation, desired, frame_rotation, dt):
+        """Return six joint velocities that move the grasp point toward desired.
+
+        tool_position and tool_rotation describe tool0 in the planning frame.
+        frame_rotation maps UR base coordinates to the planning frame.
+        """
+        tool_twist = self.tool_twist(tool_position, tool_rotation, desired, dt)
         rotation = numpy.zeros((6, 6))
         rotation[:3, :3] = rotation[3:, 3:] = frame_rotation
         matrix = rotation.dot(jacobian(q))
         square = matrix.dot(matrix.T) + (self.damping ** 2) * numpy.eye(6)
         joint_velocity = matrix.T.dot(numpy.linalg.solve(square, tool_twist))
         fastest = float(numpy.max(numpy.abs(joint_velocity)))
-        scale = 1.0
         if fastest > self.max_joint_speed:
             scale = self.max_joint_speed / fastest
             joint_velocity = joint_velocity * scale
-        self.twist = numpy.concatenate([linear, angular]) * scale
+            self.twist = self.twist * scale
         return joint_velocity
 
 
