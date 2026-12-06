@@ -28,7 +28,7 @@
       joint_limit_margin: 0.1
       cartesian_command_in_topic: /ur5e_teleop/servo_twist
       joint_command_in_topic: /ur5e_teleop/servo_joint_command
-      joint_topic: /joint_states
+      joint_topic: /ur5e_teleop/servo_joint_states
       status_topic: /ur5e_teleop/servo_status
       command_out_topic: /scaled_pos_joint_traj_controller/command
       check_collisions: true

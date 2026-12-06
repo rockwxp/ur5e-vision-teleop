@@ -266,6 +266,8 @@ current joint velocity. It is sent whenever the servo stops on purpose.
 1. Read `tool0` from tf (older than 200 ms → pause); add the grasp offset.
 2. Store the anchor, compute the desired pose and the limited grasp-point velocity as above.
 3. Publish it as a `tool0` twist on `/ur5e_teleop/servo_twist`.
+4. Republish the UR controller's desired joints for MoveIt Servo. It adds each step to the
+   joints it reads; starting from the measured joints, which lag the plan, keeps the arm slow.
 
 MoveIt Servo turns the twist into joint trajectories for the same UR controller: Jacobian,
 slowing down near singularities, joint limits and collision checks. It stops the arm when

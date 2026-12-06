@@ -57,6 +57,7 @@ class Robot:
         self.now = 100.0
         self.tf_age = 0.0
         self.servo_connections = 1
+        self.joint_states = []
 
     def advance(self):
         self.now += DT
@@ -74,13 +75,16 @@ def robot(monkeypatch):
     robot = Robot()
 
     class Publisher:
-        def __init__(self, *args, **kwargs):
-            pass
+        def __init__(self, topic, *args, **kwargs):
+            self.topic = topic
 
         def get_num_connections(self):
             return robot.servo_connections
 
         def publish(self, message):
+            if self.topic.endswith("servo_joint_states"):
+                robot.joint_states.append(message)
+                return
             linear, angular = message.twist.linear, message.twist.angular
             robot.twists.append(numpy.array([linear.x, linear.y, linear.z,
                                              angular.x, angular.y, angular.z]))
@@ -106,10 +110,12 @@ def robot(monkeypatch):
                                    "__init__": lambda self, *a: None})
     stubs = {
         "rospy": dict(Publisher=Publisher, Time=time_class, Duration=lambda seconds: seconds,
-                      is_shutdown=lambda: False,
+                      Subscriber=lambda *a, **k: None, is_shutdown=lambda: False,
                       logwarn_throttle=lambda *a: None),
         "tf": dict(TransformListener=Listener, Exception=TfError),
         "geometry_msgs.msg": dict(TwistStamped=twist_stamped),
+        "control_msgs.msg": dict(JointTrajectoryControllerState=Message),
+        "sensor_msgs.msg": dict(JointState=Message),
     }
     for name, attributes in stubs.items():
         parent = name.split(".")[0]
@@ -178,3 +184,12 @@ def test_missing_moveit_servo_pauses_the_servo(robot):
     robot.servo_connections = 0
     with pytest.raises(RuntimeError, match="moveit_servo.launch"):
         run(robot, dict(mode="OPEN", translation=[0, 0, 0], rotation=[0, 0, 0, 1]), 1)
+
+
+def test_moveit_servo_starts_from_the_controller_plan(robot):
+    state = Message(header=Message(stamp=1.0), joint_names=["elbow_joint"],
+                    desired=Message(positions=[0.3], velocities=[0.1]),
+                    actual=Message(positions=[0.2], velocities=[0.0]))
+    robot.arm.relay_desired_joints(state)
+    joints = robot.joint_states[-1]
+    assert (joints.name, joints.position, joints.velocity) == (["elbow_joint"], [0.3], [0.1])

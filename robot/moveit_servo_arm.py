@@ -8,6 +8,10 @@ Every cycle (50 Hz by default):
 MoveIt Servo (moveit_servo.launch) turns the twist into joint commands for the UR driver:
 Jacobian, singularity slow-down, joint limits and collision checks. It stops the arm when
 twists stop arriving for 0.1 s.
+
+MoveIt Servo adds each step to the joint state it reads. The measured joints lag the UR
+controller's plan, so starting from them keeps the arm slow. This module republishes the
+controller's desired joints for it instead.
 """
 from __future__ import division
 
@@ -16,12 +20,16 @@ import time
 import numpy
 import rospy
 import tf
+from control_msgs.msg import JointTrajectoryControllerState
 from geometry_msgs.msg import TwistStamped
+from sensor_msgs.msg import JointState
 
 from servo_math import desired_grasp_pose, quaternion_matrix
 from target_inbox import TIMEOUT, monotonic
 
 TWIST_TOPIC = "/ur5e_teleop/servo_twist"  # Must match moveit_servo.launch.
+JOINT_TOPIC = "/ur5e_teleop/servo_joint_states"  # Must match moveit_servo.launch.
+CONTROLLER = "/scaled_pos_joint_traj_controller"
 FRAME = "base_footprint"
 
 
@@ -35,10 +43,22 @@ class MoveItServoArm(object):
         self.anchor = None  # (grasp pose, hand target, mode) when this mode began
         self.transforms = tf.TransformListener()
         self.topic = rospy.Publisher(TWIST_TOPIC, TwistStamped, queue_size=1, tcp_nodelay=True)
+        self.joint_topic = rospy.Publisher(JOINT_TOPIC, JointState, queue_size=1,
+                                           tcp_nodelay=True)
+        rospy.Subscriber(CONTROLLER + "/state", JointTrajectoryControllerState,
+                         self.relay_desired_joints, queue_size=1, tcp_nodelay=True)
         try:
             self.transforms.waitForTransform(FRAME, "tool0", rospy.Time(0), rospy.Duration(5))
         except tf.Exception:
             raise RuntimeError("No tool0 pose on tf: start moveit_servo.launch first")
+
+    def relay_desired_joints(self, state):
+        joints = JointState()
+        joints.header = state.header
+        joints.name = state.joint_names
+        joints.position = state.desired.positions
+        joints.velocity = state.desired.velocities
+        self.joint_topic.publish(joints)
 
     def publish(self, twist):
         message = TwistStamped()
