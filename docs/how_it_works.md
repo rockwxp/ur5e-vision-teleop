@@ -51,6 +51,7 @@ The dashed arrows are the clock handshake that lets segbot judge how old a targe
 | FK, forward kinematics | Joint angles → where the grasp point is |
 | IK, inverse kinematics | Where the grasp point should be → joint angles |
 | Jacobian | Converts small joint motions into small motions of the grasp point. Inverting it turns a wanted grasp-point velocity into joint velocities |
+| Velocity-level IK | IK done one small step at a time: wanted grasp-point velocity → joint velocities, through the Jacobian. This is how the arm servo moves the arm |
 | Servo (servo loop) | A loop that repeats: measure → compare with the target → command a small correction. Ours runs every 20 ms |
 | ROS master | Registry where ROS programs find each other. It does not move anything |
 
@@ -88,12 +89,20 @@ wheels each also have their own controller that closes the motor loops.
   about this point, so a held object stays in place.
 - **segbot owns safety.** The workstation can send anything. segbot checks format, order and
   age, limits speed and acceleration, and asks MoveIt about collisions before each command.
-- **Velocity servo, not one-shot IK.** Solving IK once for the final pose and sending the arm
-  there would ignore that the hand keeps moving, give no control over speed and acceleration,
-  and can jump between IK solutions (an elbow flipping). Instead, every 20 ms the servo measures
-  the grasp point, computes a small, speed-limited velocity toward the latest target, and turns it
-  into joint velocities with the Jacobian. Smoothness comes from these limits, not from the
-  Jacobian itself.
+- **Velocity-level IK, not one-shot IK.** Solving IK once for the final pose and sending the
+  arm there would ignore that the hand keeps moving, give no control over speed and
+  acceleration, and can jump between IK solutions (an elbow flipping). Instead, every 20 ms:
+
+  1. Read the joint angles the UR controller is executing.
+  2. FK: where the grasp point is now.
+  3. Error = target pose − current pose.
+  4. Error → grasp-point velocity, capped in speed and acceleration.
+  5. Jacobian → six joint velocities.
+  6. Send them to the UR controller as a short joint trajectory.
+
+  The UR controller we use accepts only joint trajectories, not poses. That is why the servo
+  needs the current joint angles and FK. Smoothness comes from the limits in step 4, not from
+  the Jacobian.
 - **Fail to rest.** Every arm command already ends at rest 0.25 s later. If anything stops
   (network, workstation, segbot program), the arm stops by itself.
 - **Math without ROS.** Kinematics, servo limits, hand mapping and filtering are plain functions,
