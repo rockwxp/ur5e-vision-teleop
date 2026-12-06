@@ -52,7 +52,7 @@ class Stats(object):
 class ClockSync(object):
     """Estimate segbot wall time minus workstation wall time from round trips.
 
-    segbot sends a probe number with its pose. The workstation replies with its wall time.
+    segbot sends a probe number on clock_probe. The workstation replies with its wall time.
     Only round trips under 20 ms are used. The two clocks drift apart slowly, so an
     estimate stays usable for HOLD seconds and its uncertainty grows by DRIFT per second.
     A new round trip replaces it when the new one is more precise, or when the two
