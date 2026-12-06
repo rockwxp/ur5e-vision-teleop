@@ -10,7 +10,7 @@ src/vision_teleop/                 Workstation
   camera.py                        Camera: RealSense capture, pixel_to_point
   hands.py                         Hand tracker: HandTracker, shape, palm XYZ, hand selection, preview
   smoothing.py                     Palm filter: PalmFilter (One Euro + jump guard)
-  pose_control.py                  Pose mapper: RightHandPoseControl, amplitude constants
+  pose_control.py                  Motion mapper: RightHandPoseControl, amplitude constants
   simulation/                      Isaac Sim only, see simulation.md
 robot/                             segbot. Copy the whole folder after any change
   segbot_receiver.py               Entry point: ROS node ur5e_teleop_receiver, options,
@@ -100,7 +100,7 @@ python -m vision_teleop.hands                         # hand preview, q to stop
 | --- | --- |
 | `test_servo_math.py` | UR5e Jacobian, OPEN/FIST servo convergence, speed and acceleration limits |
 | `test_segbot_receiver.py` | Target checks, clock sync, servo loop with stub ROS and a simulated controller |
-| `test_real_robot.py` | Target mapping and pose freshness on the workstation |
+| `test_real_robot.py` | Hand motion messages, and that segbot motion follows the hand wherever it anchors |
 | `test_smoothing.py` | Palm filter |
 | `test_simulation_stream.py` | Simulation link |
 | `isaac_acceptance.py` | Isaac only, see [simulation.md](simulation.md) |
