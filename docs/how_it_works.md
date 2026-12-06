@@ -48,6 +48,20 @@ two talk over ROS 1 topics, with the ROS master on segbot.
 | Arm servo | segbot | Moves the grasp point toward the right-hand target, with limits and collision checks |
 | Gripper command | segbot | Opens or closes the Hand-E from the left-hand target |
 
+### Hardware
+
+segbot is one computer with one ROS master. It runs a driver for each device; the arm and the
+wheels each also have their own controller that closes the motor loops.
+
+| Device | Own controller | Driver on segbot | Link to segbot | Used by teleop |
+| --- | --- | --- | --- | --- |
+| UR5e arm | UR control box | UR ROS driver | Ethernet | Yes |
+| Robotiq Hand-E | In the gripper | Robotiq 2F driver | USB serial | Yes |
+| Segway RMP 110 base (wheels) | In the base | Segway driver | — | No (keyboard or navigation) |
+| SICK TiM laser | In the laser | `sick_tim` | Ethernet | No (navigation) |
+| RealSense head camera | — | `realsense2_camera` | USB | No |
+| RealSense hand camera | — | On the workstation | USB to the workstation | Yes |
+
 ### External systems
 
 | System | Provides |
