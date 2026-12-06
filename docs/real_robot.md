@@ -23,10 +23,12 @@ scp robot/* test@10.66.171.191:~/ur5e-vision-teleop/robot/
 
 **3. Teach pendant.** Power on the arm and release the brakes.
 
-**4. segbot, terminal 1.** Start the ROS master, UR driver, MoveIt and gripper. Leave it running:
+**4. segbot, terminal 1.** Check the clock, then start the ROS master, UR driver, MoveIt and
+gripper. Leave it running:
 
 ```bash
 ssh test@10.66.171.191
+ntpdate -q 10.66.171.156       # offset must be under 0.005; if not: sudo ntpdate 10.66.171.156
 source ~/catkin_ws/devel/setup.bash
 roslaunch ur_robot_driver ur5e_bringup.launch robot_ip:=$UR5E_IP
 ```
