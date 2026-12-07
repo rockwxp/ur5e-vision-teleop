@@ -11,43 +11,45 @@ Two computers. The **workstation** watches your hands with a camera and sends ho
 over ROS 1; the ROS master runs on segbot.
 
 ```mermaid
-flowchart TD
-    subgraph WS["Workstation (program: teleop sender)"]
-        Cam["RealSense RGB-D camera<br/>color + depth"] --> MP["Hand tracker: MediaPipe<br/>palm pixel, OPEN/FIST, Left/Right"]
+flowchart TB
+    subgraph WS["Workstation · teleop sender"]
+        direction LR
+        Cam["RealSense RGB-D<br/>color + depth"] --> MP["Hand tracker: MediaPipe<br/>palm pixel, hand shape"]
         MP --> XYZ["Hand tracker: palm XYZ<br/>depth at the palm pixel"]
-        XYZ --> Map["Palm filter + motion mapper<br/>change since the gesture's anchor"]
+        XYZ --> Map["Palm filter + mapper<br/>change since anchor"]
+        Map --> Pub["Publisher<br/>right + left targets"]
     end
-    Map -->|"right_target (ROS)"| Inbox
-    MP -->|"left_target (ROS)"| Inbox
-    subgraph SB["segbot (program: teleop receiver)"]
-        Inbox["Target inbox<br/>latest per side"] -->|"left"| Grip["Gripper command"]
-        Grip --> HandE["Robotiq driver + Hand-E"]
-        UR["UR driver + UR5e arm<br/>desired q (6)"]
-        subgraph Servo["Arm servo, every 20 ms"]
-            Target["Target point<br/>anchor grasp point + hand change"]
-            FK["MoveIt FK<br/>grasp point now"]
-            J["MoveIt Jacobian<br/>J (6×6) at q"]
-            Speed["Speed from error<br/>v (6), speed-limited"]
-            Qd["Joint speeds<br/>q̇ = J⁻¹ × v"]
-            Traj["Two-point trajectory<br/>q + q̇·0.10, rest at 0.25 s"]
-            Check["MoveIt collision check"]
-        end
-        Inbox -->|"right"| Target
-        UR --> FK
-        UR --> J
-        FK -.->|"anchor, once per gesture"| Target
+    subgraph SB["segbot · teleop receiver, every 20 ms"]
+        direction TB
+        Inbox["Target inbox<br/>latest per side"]
+        URin["UR driver<br/>desired q (6)"]
+        Grip["Gripper command<br/>→ Robotiq Hand-E"]
+        Target["Target point<br/>anchor + hand change"]
+        FK["MoveIt FK<br/>grasp point now"]
+        J["MoveIt Jacobian<br/>J (6×6) at q"]
+        Speed["Speed from error<br/>v (6), limited"]
+        Qd["Joint speeds<br/>q̇ = J⁻¹ × v"]
+        Traj["Two-point trajectory<br/>q + q̇·0.10, rest at 0.25 s"]
+        Check["MoveIt collision check"]
+        URout["UR driver + UR5e arm<br/>runs the trajectory"]
+        Inbox -->|left| Grip
+        Inbox -->|right| Target
+        URin --> FK
+        URin --> J
+        FK -.->|anchor, once| Target
         Target --> Speed
         FK --> Speed
         Speed --> Qd
         J --> Qd
-        Qd --> Traj
-        Traj --> Check
-        Check -->|"joint trajectory"| UR
+        Qd --> Traj --> Check --> URout
     end
+    WS -->|"right_target, left_target (ROS)"| SB
     classDef ours fill:#dbeafe,stroke:#2563eb,color:#000
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class XYZ,Map,Inbox,Grip,Target,Speed,Qd,Traj ours
-    class Cam,MP,FK,J,Check,UR,HandE lib
+    class XYZ,Map,Pub,Inbox,Grip,Target,Speed,Qd,Traj ours
+    class Cam,MP,URin,FK,J,Check,URout lib
+    style WS fill:none,stroke:#9ca3af,stroke-dasharray:4 3
+    style SB fill:none,stroke:#9ca3af,stroke-dasharray:4 3
 ```
 
 Blue is this project's code; grey is existing software and hardware. Each computer runs one
