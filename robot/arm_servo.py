@@ -2,7 +2,8 @@
 
 Every cycle (50 Hz by default):
   1. Read the trajectory controller's desired joints and predict them forward to now.
-  2. Get the tool0 pose from MoveIt /compute_fk and add the grasp offset.
+  2. Get the grasp-point pose (MoveIt /compute_fk of tool0 plus the grasp offset) and its
+     Jacobian (MoveIt get_jacobian_matrix).
   3. Ask GraspServo for joint velocities toward the target (speed and acceleration limited).
   4. Check the next pose with MoveIt /check_state_validity (collisions, joint limits).
   5. Publish a two-point trajectory: keep this velocity for 0.10 s, then stop by 0.25 s.
@@ -25,9 +26,8 @@ from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from servo_math import (
     UR_JOINTS,
     desired_grasp_pose,
-    forward_kinematics,
     quaternion_matrix,
-    rotation_angle,
+    rotation_vector,
     stop_points,
     stream_points,
 )
@@ -35,7 +35,8 @@ from target_inbox import TIMEOUT, monotonic
 
 CONTROLLER = "/scaled_pos_joint_traj_controller"
 FRAME = "base_footprint"
-MODEL_TOLERANCE = numpy.deg2rad(3.0)
+# MoveIt 1 expresses a group's Jacobian in the parent link of the group's first joint.
+JACOBIAN_FRAME = "ur5e_base_link"
 
 
 def pose_arrays(pose):
@@ -56,7 +57,7 @@ class ArmServo(object):
         self.generation = 0     # Changes on every reset, so stale results are dropped.
         self.feedback = None    # (receive time, controller state)
         self.joint_names = None
-        self.base_rotation = None
+        self.jacobian_checked = False
         self.state = group.get_current_state()
         self.state.joint_state.velocity = []
         self.state.joint_state.effort = []
@@ -103,11 +104,30 @@ class ArmServo(object):
         joints.position = positions
         return self.state
 
-    def tool_pose(self, q):
-        reply = self.forward(Header(frame_id=FRAME), ["tool0"], self.robot_state(q))
-        if reply.error_code.val != 1 or not reply.pose_stamped:
+    def grasp_state(self, q):
+        """Return the grasp-point (position, rotation) and its Jacobian, both in FRAME."""
+        reply = self.forward(Header(frame_id=FRAME), ["tool0", JACOBIAN_FRAME],
+                             self.robot_state(q))
+        if reply.error_code.val != 1 or len(reply.pose_stamped) != 2:
             raise RuntimeError("Forward kinematics failed")
-        return pose_arrays(reply.pose_stamped[0].pose)
+        grasp = self.servo.grasp_pose(*pose_arrays(reply.pose_stamped[0].pose))
+        frame_rotation = numpy.kron(numpy.eye(2), pose_arrays(reply.pose_stamped[1].pose)[1])
+        jacobian = numpy.array(self.group.get_jacobian_matrix(
+            [float(angle) for angle in q], [float(x) for x in self.servo.offset]))
+        return grasp, frame_rotation.dot(jacobian)
+
+    def check_jacobian(self, q, grasp, jacobian):
+        """Once: the Jacobian must match small joint steps through MoveIt forward kinematics."""
+        step = 1e-4
+        for index in range(6):
+            moved = numpy.array(q, dtype=float)
+            moved[index] += step
+            (position, rotation), _ = self.grasp_state(moved)
+            change = numpy.concatenate([position - grasp[0],
+                                        rotation_vector(rotation.dot(grasp[1].T))]) / step
+            if numpy.max(numpy.abs(change - jacobian[:, index])) > 0.01:
+                raise RuntimeError("The MoveIt Jacobian does not match its forward kinematics")
+        self.jacobian_checked = True
 
     def is_valid(self, q):
         return self.validity(self.robot_state(q), "manipulator", Constraints()).valid
@@ -155,26 +175,21 @@ class ArmServo(object):
         request = target["translation"] if mode == "OPEN" else target["rotation"]
         q, qd = self.desired_joints(feedback[1])
         q = q + qd * min(monotonic() - feedback[0], TIMEOUT)  # The state topic can lag.
-        tool_position, tool_rotation = self.tool_pose(q)
-        base_rotation = tool_rotation.dot(forward_kinematics(q)[:3, :3].T)
-        if self.base_rotation is None:
-            self.base_rotation = base_rotation
-        elif rotation_angle(base_rotation, self.base_rotation) > MODEL_TOLERANCE:
-            raise RuntimeError("The UR5e model does not match the MoveIt tool0 pose")
+        grasp, jacobian = self.grasp_state(q)
+        if not self.jacobian_checked:
+            self.check_jacobian(q, grasp, jacobian)
 
         if anchor is None or anchor[2] != mode:
             with inbox.lock:
                 if generation == self.generation:
                     if anchor is None:
-                        grasp = self.servo.grasp_pose(tool_position, tool_rotation)
                         self.anchor = (grasp, numpy.asarray(request, dtype=float), mode)
                     else:
                         self.reset()
             return
 
         desired = desired_grasp_pose(mode, anchor[0], anchor[1], request)
-        velocity = self.servo.command(q, tool_position, tool_rotation, desired, base_rotation,
-                                      self.period)
+        velocity = self.servo.command(jacobian, grasp, desired, self.period)
         if not self.moving and numpy.max(numpy.abs(velocity)) < 1e-4:
             return
         points = stream_points(q, velocity)

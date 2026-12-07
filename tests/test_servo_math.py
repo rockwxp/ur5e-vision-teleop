@@ -8,13 +8,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "robot"))
 
+from ur5e_model import forward_kinematics, jacobian  # noqa: E402
+
 from servo_math import (  # noqa: E402
     GraspServo,
     desired_grasp_pose,
-    forward_kinematics,
-    jacobian,
     quaternion_matrix,
-    rotation_angle,
     rotation_vector,
     stop_points,
     stream_points,
@@ -33,6 +32,10 @@ def measured_tool(q):
     return FRAME.dot(transform[:3, 3]) + FRAME_OFFSET, FRAME.dot(transform[:3, :3])
 
 
+def rotation_angle(first, second):
+    return float(numpy.linalg.norm(rotation_vector(first @ second.T)))
+
+
 def quaternion_from_rotation_vector(vector):
     angle = numpy.linalg.norm(vector)
     if angle < 1e-12:
@@ -44,25 +47,12 @@ def run(servo, q, desired, seconds):
     """Integrate ideal joint tracking. Return final joints and per-step grasp twists."""
     history = []
     for _ in range(int(seconds / DT)):
-        position, rotation = measured_tool(q)
-        qdot = servo.command(q, position, rotation, desired, FRAME, DT)
+        grasp = servo.grasp_pose(*measured_tool(q))
+        qdot = servo.command(numpy.kron(numpy.eye(2), FRAME) @ jacobian(q, OFFSET), grasp,
+                             desired, DT)
         history.append((servo.twist.copy(), qdot))
         q = q + qdot * DT
     return q, history
-
-
-def test_jacobian_matches_finite_differences():
-    q = START + numpy.array([0.2, -0.1, 0.3, 0.1, -0.2, 0.4])
-    step = 1e-6
-    numeric = numpy.zeros((6, 6))
-    base = forward_kinematics(q)
-    for index in range(6):
-        moved = q.copy()
-        moved[index] += step
-        other = forward_kinematics(moved)
-        numeric[:3, index] = (other[:3, 3] - base[:3, 3]) / step
-        numeric[3:, index] = rotation_vector(other[:3, :3].dot(base[:3, :3].T)) / step
-    assert numpy.allclose(jacobian(q), numeric, atol=1e-5)
 
 
 @pytest.mark.parametrize("vector", [[0.0, 0.0, 0.0], [0.3, -0.2, 0.1], [0.0, numpy.pi, 0.0]])

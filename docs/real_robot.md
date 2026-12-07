@@ -155,7 +155,7 @@ If motion is too quick, lower amplitude first, then add for example
 | `Waiting for the gripper driver` | Nothing subscribes to `/Robotiq2FGripperRobotOutput`. Check the gripper cable (`/dev/ttyACM0`) and redo step 4 |
 | `Stopped: the next pose collides or exceeds a joint limit` | MoveIt rejected the next pose. Move the hand back |
 | `Arm servo paused: ...` | A MoveIt service failed or the controller state is older than 200 ms. Check terminal 1 |
-| `The UR5e model does not match the MoveIt tool0 pose` | The UR5e model in `servo_math.py` and MoveIt disagree. Check the robot description |
+| `The MoveIt Jacobian does not match its forward kinematics` | The robot description changed: `JACOBIAN_FRAME` in `robot/arm_servo.py` must be the parent link of the MoveIt group's first joint |
 | Motion jitters at rest | Hold the hand steadier; the palm must not be over a depth hole |
 
 ### Network checks (workstation)

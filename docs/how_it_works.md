@@ -47,7 +47,7 @@ program of ours; the boxes inside are its parts.
 | Target inbox | segbot | Keeps only fresh, well-formed targets; forgets them 200 ms after the last one |
 | Arm servo | segbot | Every 20 ms, moves the grasp point a small, speed-limited step toward the target |
 | Gripper command | segbot | Opens or closes the Hand-E when the left hand changes |
-| MoveIt | segbot | Holds the UR5e model. Answers: where is the flange for these joint angles, and do they collide |
+| MoveIt | segbot | Holds the UR5e model. Answers: where is the flange for these joint angles, what is the Jacobian there, and do they collide |
 | UR driver + UR5e arm | segbot (Ethernet to the arm) | Runs the joint trajectories and reports the joint angles |
 | Robotiq driver + Hand-E | segbot (USB serial to the gripper) | Opens and closes the gripper |
 
@@ -101,8 +101,10 @@ flowchart LR
   never flips the elbow between IK solutions.
 - **Fail to rest.** Every arm command ends at rest 0.25 s later. If anything stops (network,
   workstation, segbot program), the arm stops by itself.
-- **Math without ROS.** Kinematics, servo limits, hand mapping and filtering are plain functions,
-  tested offline.
+- **No home-made robot model.** FK, the Jacobian and the collision check all come from MoveIt's
+  UR5e model, so they always agree.
+- **Math without ROS.** Servo limits, hand mapping and filtering are plain functions, tested
+  offline.
 
 ## 4. Workstation: teleop sender
 
@@ -150,12 +152,15 @@ target. Without `--enable-*` options, accepted targets are only printed as `PREV
 2. Read the joint angles the UR controller is executing (its **desired** joints, predicted to
    now). They lead the measured joints, so each command continues smoothly from the last.
 3. Ask MoveIt for the `tool0` pose (FK) and add the grasp offset → where the grasp point is now.
+   Ask MoveIt for the grasp point's Jacobian at these joints. On the first cycle after start,
+   check this Jacobian against small joint steps through MoveIt FK; if they disagree, the arm
+   never moves.
 4. First cycle of a gesture: store the anchor (this grasp-point pose and this target) and wait.
 5. Target pose = anchor pose moved by (this target − anchor target).
 6. Grasp-point velocity toward the target: proportional to the distance left, at most the speed
    limit, braking before the goal, changing by at most the acceleration limit per cycle. Under
    0.5 mm / 0.3° counts as arrived.
-7. Joint velocities from that velocity with our own UR5e Jacobian. If one joint would exceed the
+7. Joint velocities = J⁻¹ × that velocity (damped near singularities). If one joint would exceed the
    joint-speed limit, all are scaled down together, so the direction stays the same.
 8. MoveIt checks the joint angles at the end of the command. Collision or joint limit → ramp to
    rest.
@@ -203,6 +208,7 @@ the gesture began, in `base_footprint` axes. OPEN sends no rotation; FIST sends 
 | `/scaled_pos_joint_traj_controller/state` | subscribe | Desired joint angles and velocities |
 | `/scaled_pos_joint_traj_controller/command` | publish `JointTrajectory` | Two-point trajectory |
 | `/compute_fk` | MoveIt service | `tool0` pose for given joints |
+| `get_jacobian_matrix` | MoveIt Python API (local, no service call) | Grasp-point Jacobian for given joints, in the frame of `ur5e_base_link` |
 | `/check_state_validity` | MoveIt service | Collision and joint-limit check |
 | `/Robotiq2FGripperRobotOutput` | publish | Hand-E position 0 (open) or 255 (closed), speed, force |
 
@@ -234,7 +240,7 @@ clocks disagree, and the target is discarded.
 | Right targets stop for 200 ms | Arm ramps to rest within 0.15 s; anchor cleared |
 | Right shape changes | Arm ramps to rest, then takes a new anchor |
 | Next pose collides or breaks a joint limit | Arm ramps to rest |
-| Controller state older than 200 ms, a MoveIt service fails, or our UR5e model disagrees with MoveIt's by more than 3° | Arm ramps to rest; servo retries next cycle |
+| Controller state older than 200 ms, a MoveIt service fails, or the MoveIt Jacobian fails its check | Arm ramps to rest; servo retries next cycle |
 | segbot program, workstation or network stops | The last command ends at rest within 0.25 s |
 | Left targets stop for 200 ms | Request forgotten; gripper stays where it is |
 | Speed limits above 0.25 m/s, 90 deg/s or 2 rad/s | segbot program refuses to start |
@@ -275,5 +281,5 @@ Underneath, the UR control box keeps its own safety limits and protective stop.
 | MediaPipe Hand Landmarker | Finds up to two hands in an image: Left/Right and 21 landmarks each |
 | ROS 1 | Carries topics and services between all programs |
 | UR ROS driver + External Control | Runs the joint trajectory controller on segbot; the pendant program lets it command the arm |
-| MoveIt | ROS motion framework with the UR5e model (URDF, SRDF). Only FK and the collision check are used |
+| MoveIt | ROS motion framework with the UR5e model (URDF, SRDF). Only FK, the Jacobian and the collision check are used |
 | Robotiq 2F driver | Talks to the Hand-E over USB serial |

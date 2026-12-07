@@ -1,8 +1,8 @@
 """Grasp-point servo math for the UR5e. Runs on Python 2 and 3 with numpy only.
 
-arm_servo.py closes the loop on the MoveIt pose of tool0. This module supplies the
-nominal UR5e Jacobian, the hand-to-pose mapping, and a speed- and acceleration-limited
-twist so each streamed command continues the previous one instead of stopping.
+arm_servo.py gets the grasp-point pose and Jacobian from MoveIt. This module supplies the
+hand-to-pose mapping and a speed- and acceleration-limited twist, so each streamed command
+continues the previous one instead of stopping.
 """
 from __future__ import division
 
@@ -10,40 +10,6 @@ import numpy
 
 UR_JOINTS = ("shoulder_pan_joint", "shoulder_lift_joint", "elbow_joint",
              "wrist_1_joint", "wrist_2_joint", "wrist_3_joint")
-# Nominal UR5e Denavit-Hartenberg parameters from Universal Robots, in meters.
-DH_D = (0.1625, 0.0, 0.0, 0.1333, 0.0997, 0.0996)
-DH_A = (0.0, -0.425, -0.3922, 0.0, 0.0, 0.0)
-DH_ALPHA = (numpy.pi / 2, 0.0, 0.0, numpy.pi / 2, -numpy.pi / 2, 0.0)
-
-
-def dh_frames(q):
-    """Return the base frame and the six joint frames, each as a 4 by 4 matrix."""
-    frames = [numpy.eye(4)]
-    for theta, d, a, alpha in zip(q, DH_D, DH_A, DH_ALPHA):
-        ct, st, ca, sa = numpy.cos(theta), numpy.sin(theta), numpy.cos(alpha), numpy.sin(alpha)
-        link = numpy.array([[ct, -st * ca, st * sa, a * ct],
-                            [st, ct * ca, -ct * sa, a * st],
-                            [0.0, sa, ca, d],
-                            [0.0, 0.0, 0.0, 1.0]])
-        frames.append(frames[-1].dot(link))
-    return frames
-
-
-def forward_kinematics(q):
-    """Return tool0 in the UR base frame."""
-    return dh_frames(q)[-1]
-
-
-def jacobian(q):
-    """Return the 6 by 6 geometric Jacobian of the tool0 origin in the UR base frame."""
-    frames = dh_frames(q)
-    tip = frames[-1][:3, 3]
-    result = numpy.zeros((6, 6))
-    for index in range(6):
-        axis = frames[index][:3, 2]
-        result[:3, index] = numpy.cross(axis, tip - frames[index][:3, 3])
-        result[3:, index] = axis
-    return result
 
 
 def quaternion_matrix(quaternion):
@@ -73,11 +39,6 @@ def rotation_vector(rotation):
             axis = -axis
         return axis * angle
     return skew * (angle / (2.0 * numpy.sin(angle)))
-
-
-def rotation_angle(first, second):
-    """Return the angle between two rotation matrices in radians."""
-    return float(numpy.linalg.norm(rotation_vector(first.dot(second.T))))
 
 
 def desired_grasp_pose(mode, anchor, origin, request):
@@ -138,35 +99,31 @@ class GraspServo(object):
     def grasp_pose(self, tool_position, tool_rotation):
         return tool_position + tool_rotation.dot(self.offset), tool_rotation
 
-    def command(self, q, tool_position, tool_rotation, desired, frame_rotation, dt):
+    def command(self, jacobian, grasp, desired, dt):
         """Return six joint velocities that move the grasp point toward desired.
 
-        tool_position and tool_rotation describe tool0 in the planning frame.
-        frame_rotation maps UR base coordinates to the planning frame.
+        jacobian is the 6 by 6 Jacobian of the grasp point and grasp its (position, rotation),
+        both in the planning frame.
         """
-        grasp_position, _ = self.grasp_pose(tool_position, tool_rotation)
+        grasp_position, grasp_rotation = grasp
         target_position, target_rotation = desired
         linear = _approach(target_position - grasp_position, self.gain, self.max_speed,
                            self.max_accel, self.deadband)
-        angular = _approach(rotation_vector(target_rotation.dot(tool_rotation.T)),
+        angular = _approach(rotation_vector(target_rotation.dot(grasp_rotation.T)),
                             self.angular_gain, self.max_angular_speed, self.max_angular_accel,
                             self.angular_deadband)
         linear = _ramp(self.twist[:3], linear, self.max_accel * dt)
         angular = _ramp(self.twist[3:], angular, self.max_angular_accel * dt)
-        # The grasp point and tool0 share angular velocity. Shift the linear part to tool0.
-        lever = tool_rotation.dot(self.offset)
-        tool_twist = numpy.concatenate([linear - numpy.cross(angular, lever), angular])
-        rotation = numpy.zeros((6, 6))
-        rotation[:3, :3] = rotation[3:, 3:] = frame_rotation
-        matrix = rotation.dot(jacobian(q))
-        square = matrix.dot(matrix.T) + (self.damping ** 2) * numpy.eye(6)
-        joint_velocity = matrix.T.dot(numpy.linalg.solve(square, tool_twist))
+        twist = numpy.concatenate([linear, angular])
+        # Damped least squares: near a singularity, trade accuracy for bounded joint speeds.
+        square = jacobian.dot(jacobian.T) + (self.damping ** 2) * numpy.eye(6)
+        joint_velocity = jacobian.T.dot(numpy.linalg.solve(square, twist))
         fastest = float(numpy.max(numpy.abs(joint_velocity)))
         scale = 1.0
         if fastest > self.max_joint_speed:
             scale = self.max_joint_speed / fastest
             joint_velocity = joint_velocity * scale
-        self.twist = numpy.concatenate([linear, angular]) * scale
+        self.twist = twist * scale
         return joint_velocity
 
 

@@ -17,7 +17,7 @@ robot/                             segbot. Copy the whole folder after any chang
                                    pose publisher, HandEGripper
   target_inbox.py                  Target inbox: TargetInbox, target parsing
   arm_servo.py                     Arm servo: ArmServo (ROS side of the servo loop)
-  servo_math.py                    UR5e kinematics, GraspServo limits, trajectory points. No ROS
+  servo_math.py                    Hand-to-pose mapping, GraspServo limits, trajectory points. No ROS
 tests/                             Offline tests
 scripts/run_isaac_teleop.sh        Simulation launcher
 models/hand_landmarker.task        MediaPipe hand model (downloaded, not in git)
@@ -97,8 +97,9 @@ python -m vision_teleop.hands                         # hand preview, q to stop
 
 | File | Covers |
 | --- | --- |
-| `test_servo_math.py` | UR5e Jacobian, OPEN/FIST servo convergence, speed and acceleration limits |
-| `test_segbot_receiver.py` | Target checks, servo loop with stub ROS and a simulated controller |
+| `test_servo_math.py` | OPEN/FIST servo convergence, speed and acceleration limits |
+| `test_segbot_receiver.py` | Target checks, Jacobian check, servo loop with stub ROS and a simulated controller |
+| `ur5e_model.py` | Nominal UR5e kinematics that stand in for MoveIt and the arm in these tests |
 | `test_real_robot.py` | Hand motion messages, and that segbot motion follows the hand wherever it anchors |
 | `test_smoothing.py` | Palm filter |
 | `test_simulation_stream.py` | Simulation link |

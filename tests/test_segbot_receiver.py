@@ -12,9 +12,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "robot"))
 
+import ur5e_model  # noqa: E402
+
 import servo_math  # noqa: E402
 
-FRAME = servo_math.quaternion_matrix([0.0, 0.0, 1.0, 0.0])  # Planning frame vs UR base.
+FRAME = servo_math.quaternion_matrix([0.0, 0.0, 1.0, 0.0])  # UR base in the planning frame.
 FRAME_OFFSET = numpy.array([0.3, -0.1, 0.8])
 START = numpy.array([0.0, -numpy.pi / 2, numpy.pi / 2, -numpy.pi / 2, -numpy.pi / 2, 0.0])
 NAMES = ["ur5e_" + name for name in servo_math.UR_JOINTS]
@@ -27,11 +29,19 @@ class Message:
 
 
 def to_quaternion(rotation):
-    vector = servo_math.rotation_vector(rotation)
-    angle = numpy.linalg.norm(vector)
-    if angle < 1e-12:
-        return [0.0, 0.0, 0.0, 1.0]
-    return [*(vector / angle * numpy.sin(angle / 2)), numpy.cos(angle / 2)]
+    """Return the x, y, z, w quaternion of a rotation matrix, exact near 180 degrees too."""
+    m = rotation
+    trace = numpy.trace(m)
+    if trace > 0:
+        s = 2 * numpy.sqrt(trace + 1)
+        return [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, s / 4]
+    i = int(numpy.argmax(numpy.diag(m)))
+    j, k = (i + 1) % 3, (i + 2) % 3
+    s = 2 * numpy.sqrt(1 + m[i, i] - m[j, j] - m[k, k])
+    q = numpy.zeros(4)
+    q[i], q[j], q[k], q[3] = s / 4, (m[j, i] + m[i, j]) / s, (m[k, i] + m[i, k]) / s, \
+        (m[k, j] - m[j, k]) / s
+    return q.tolist()
 
 
 class Robot:
@@ -42,16 +52,20 @@ class Robot:
         self.qd = numpy.zeros(6)
         self.commands = []
         self.valid = True
+        self.jacobian_frame = FRAME  # Where the fake MoveIt puts the UR base link.
         self.now = 100.0
 
     def fk(self, header, links, state):
+        assert links == ["tool0", "ur5e_base_link"]
         joints = dict(zip(state.joint_state.name, state.joint_state.position))
-        transform = servo_math.forward_kinematics([joints[name] for name in NAMES])
-        p = FRAME.dot(transform[:3, 3]) + FRAME_OFFSET
-        x, y, z, w = to_quaternion(FRAME.dot(transform[:3, :3]))
-        pose = Message(position=Message(x=p[0], y=p[1], z=p[2]),
-                       orientation=Message(x=x, y=y, z=z, w=w))
-        return Message(error_code=Message(val=1), pose_stamped=[Message(pose=pose)])
+        transform = ur5e_model.forward_kinematics([joints[name] for name in NAMES])
+        poses = []
+        for p, rotation in ((FRAME @ transform[:3, 3] + FRAME_OFFSET, FRAME @ transform[:3, :3]),
+                            (FRAME_OFFSET, self.jacobian_frame)):
+            x, y, z, w = to_quaternion(rotation)
+            poses.append(Message(pose=Message(position=Message(x=p[0], y=p[1], z=p[2]),
+                                              orientation=Message(x=x, y=y, z=z, w=w))))
+        return Message(error_code=Message(val=1), pose_stamped=poses)
 
     def feedback(self):
         desired = Message(positions=list(self.q), velocities=list(self.qd))
@@ -64,7 +78,7 @@ class Robot:
         self.q = self.q + self.qd * dt
 
     def grasp_position(self):
-        transform = servo_math.forward_kinematics(self.q)
+        transform = ur5e_model.forward_kinematics(self.q)
         return (FRAME.dot(transform[:3, 3]) + FRAME_OFFSET
                 + FRAME.dot(transform[:3, :3]).dot(OFFSET))
 
@@ -113,7 +127,9 @@ def robot(monkeypatch):
     monkeypatch.setattr(arm_servo, "monotonic", lambda: robot.now)
     monkeypatch.setattr(target_inbox, "monotonic", lambda: robot.now)
 
-    group = Message(get_active_joints=lambda: NAMES, get_current_state=lambda: Message(
+    group = Message(get_active_joints=lambda: NAMES,
+                    get_jacobian_matrix=lambda q, offset: ur5e_model.jacobian(q, offset).tolist(),
+                    get_current_state=lambda: Message(
         joint_state=Message(name=["base_wheel"] + NAMES, position=[0.0] * 7,
                             velocity=[], effort=[])))
     robot.arm = arm_servo.ArmServo(group, {"OPEN", "FIST"},
@@ -160,6 +176,13 @@ def test_fist_rotates_about_a_fixed_grasp_point(robot):
                     rotation=[0.0, 0.0, numpy.sin(half), numpy.cos(half)]), 150)
     assert numpy.linalg.norm(robot.grasp_position() - start) < 0.003
     assert len(robot.commands) > 30
+
+
+def test_wrong_jacobian_frame_never_moves(robot):
+    robot.jacobian_frame = numpy.eye(3)  # MoveIt reports a different frame than the model uses.
+    with pytest.raises(RuntimeError, match="Jacobian does not match"):
+        run(robot, open_target([0, 0, 0]), 1)  # Checked before the first anchor.
+    assert robot.commands == [] and robot.arm.anchor is None
 
 
 def test_timeout_sends_one_stop(robot):
