@@ -11,31 +11,48 @@ Two computers. The **workstation** watches your hands with a camera and sends ho
 over ROS 1; the ROS master runs on segbot.
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph WS["Workstation (program: teleop sender)"]
-        Cam["RealSense RGB-D camera"] -->|"color + depth"| Tracker["Hand tracker<br/>(MediaPipe)"]
-        Tracker -->|"right palm XYZ, shape"| Filter["Palm filter"]
-        Filter --> Mapper["Motion mapper"]
-        Tracker -->|"left shape"| Pub["Publisher"]
-        Mapper -->|"translation, rotation"| Pub
+        Cam["RealSense RGB-D camera<br/>color + depth"] --> MP["Hand tracker: MediaPipe<br/>palm pixel, OPEN/FIST, Left/Right"]
+        MP --> XYZ["Hand tracker: palm XYZ<br/>depth at the palm pixel"]
+        XYZ --> Map["Palm filter + motion mapper<br/>change since the gesture's anchor"]
     end
+    Map -->|"right_target (ROS)"| Inbox
+    MP -->|"left_target (ROS)"| Inbox
     subgraph SB["segbot (program: teleop receiver)"]
-        Inbox["Target inbox"] -->|"right target"| Servo["Arm servo"]
-        Inbox -->|"left target"| Grip["Gripper command"]
-        Servo <-->|"FK, collision check"| MoveIt["MoveIt"]
-        Servo -->|"joint trajectory"| Arm["UR driver + UR5e arm"]
-        Arm -->|"joint angles"| Servo
-        Grip -->|"open / close"| HandE["Robotiq driver + Hand-E"]
+        Inbox["Target inbox<br/>latest per side"] -->|"left"| Grip["Gripper command"]
+        Grip --> HandE["Robotiq driver + Hand-E"]
+        UR["UR driver + UR5e arm<br/>desired q (6)"]
+        subgraph Servo["Arm servo, every 20 ms"]
+            Target["Target point<br/>anchor grasp point + hand change"]
+            FK["MoveIt FK<br/>grasp point now"]
+            J["MoveIt Jacobian<br/>J (6×6) at q"]
+            Speed["Speed from error<br/>v (6), speed-limited"]
+            Qd["Joint speeds<br/>q̇ = J⁻¹ × v"]
+            Traj["Two-point trajectory<br/>q + q̇·0.10, rest at 0.25 s"]
+            Check["MoveIt collision check"]
+        end
+        Inbox -->|"right"| Target
+        UR --> FK
+        UR --> J
+        FK -.->|"anchor, once per gesture"| Target
+        Target --> Speed
+        FK --> Speed
+        Speed --> Qd
+        J --> Qd
+        Qd --> Traj
+        Traj --> Check
+        Check -->|"joint trajectory"| UR
     end
-    Pub -->|"right_target, left_target<br/>(ROS topics)"| Inbox
     classDef ours fill:#dbeafe,stroke:#2563eb,color:#000
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class Tracker,Filter,Mapper,Pub,Inbox,Servo,Grip ours
-    class Cam,MoveIt,Arm,HandE lib
+    class XYZ,Map,Inbox,Grip,Target,Speed,Qd,Traj ours
+    class Cam,MP,FK,J,Check,UR,HandE lib
 ```
 
 Blue is this project's code; grey is existing software and hardware. Each computer runs one
-program of ours; the boxes inside are its parts.
+program of ours; the boxes inside are its parts. The dashed arrow is used once per gesture: the
+grasp point at the gesture's start becomes the anchor. No position-level IK is solved anywhere.
 
 | Part | Runs on | Job |
 | --- | --- | --- |
@@ -108,7 +125,7 @@ flowchart LR
 
 ## 4. Workstation: teleop sender
 
-The left half of the section 1 diagram. Every camera frame (up to 60 Hz):
+The workstation part of the section 1 diagram. Every camera frame (up to 60 Hz):
 
 1. **Capture.** 640×480 color and depth; depth aligned to color, in meters.
 2. **Detect.** MediaPipe returns each hand's label (Left/Right) and landmarks.
@@ -132,7 +149,7 @@ The left half of the section 1 diagram. Every camera frame (up to 60 Hz):
 
 ## 5. segbot: teleop receiver
 
-The right half of the section 1 diagram.
+The segbot part of the section 1 diagram.
 
 ### Target inbox
 
