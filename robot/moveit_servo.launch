@@ -5,6 +5,9 @@
   <!-- tf for tool0, read by moveit_servo_arm.py. The UR bringup does not start one. -->
   <node name="ur5e_state_publisher" pkg="robot_state_publisher" type="robot_state_publisher" />
   <node name="ur5e_servo" pkg="moveit_servo" type="servo_server" output="screen">
+    <!-- This version reads /joint_states and ignores joint_topic. Give it the controller's
+         desired joints, which moveit_servo_arm.py republishes. -->
+    <remap from="joint_states" to="/ur5e_teleop/servo_joint_states" />
     <param name="parameter_ns" value="settings" />
     <rosparam ns="settings">
       use_gazebo: false
