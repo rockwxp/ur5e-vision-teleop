@@ -12,33 +12,44 @@ over ROS 1; the ROS master runs on segbot.
 
 ```mermaid
 flowchart LR
-    Cam["RealSense camera"] --> Sender["Teleop sender"]
-    subgraph WS["Workstation"]
-        Sender
+    subgraph WS["Workstation (program: teleop sender)"]
+        Cam["RealSense RGB-D camera"] -->|"color + depth"| Tracker["Hand tracker<br/>(MediaPipe)"]
+        Tracker -->|"right palm XYZ, shape"| Filter["Palm filter"]
+        Filter --> Mapper["Motion mapper"]
+        Tracker -->|"left shape"| Pub["Publisher"]
+        Mapper -->|"translation, rotation"| Pub
     end
-    Sender -->|"hand motion"| Receiver["Teleop receiver"]
-    subgraph SB["segbot"]
-        Receiver <-->|"FK, collision check"| MoveIt["MoveIt"]
-        Receiver -->|"joint trajectory"| URD["UR driver"]
-        Receiver -->|"open / close"| RQD["Robotiq driver"]
+    subgraph SB["segbot (program: teleop receiver)"]
+        Inbox["Target inbox"] -->|"right target"| Servo["Arm servo"]
+        Inbox -->|"left target"| Grip["Gripper command"]
+        Servo <-->|"FK, collision check"| MoveIt["MoveIt"]
+        Servo -->|"joint trajectory"| Arm["UR driver + UR5e arm"]
+        Arm -->|"joint angles"| Servo
+        Grip -->|"open / close"| HandE["Robotiq driver + Hand-E"]
     end
-    URD --> Arm["UR5e arm"]
-    RQD --> HandE["Hand-E gripper"]
+    Pub -->|"right_target, left_target<br/>(ROS topics)"| Inbox
     classDef ours fill:#dbeafe,stroke:#2563eb,color:#000
     classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class Sender,Receiver ours
-    class Cam,MoveIt,URD,RQD,Arm,HandE lib
+    class Tracker,Filter,Mapper,Pub,Inbox,Servo,Grip ours
+    class Cam,MoveIt,Arm,HandE lib
 ```
 
-Blue is this project's code; grey is existing software and hardware.
+Blue is this project's code; grey is existing software and hardware. Each computer runs one
+program of ours; the boxes inside are its parts.
 
 | Part | Runs on | Job |
 | --- | --- | --- |
-| Teleop sender | workstation | Finds your hands in each camera frame and sends how the right hand moved since the gesture began, and whether the left hand is open or closed |
-| Teleop receiver | segbot | Accepts only fresh, well-formed messages; moves the arm toward the target with speed limits; opens and closes the gripper |
-| MoveIt | segbot | Holds the UR5e model. Answers two questions: where is the flange for these joint angles, and do these joint angles collide |
-| UR driver | segbot | Runs the joint trajectories it receives on the arm and reports the joint angles |
-| Robotiq driver | segbot | Sends open/close to the Hand-E |
+| RealSense RGB-D camera | workstation (USB) | Color image plus a depth value for every pixel, 60 frames per second |
+| Hand tracker | workstation | MediaPipe finds the hands and their landmarks; our code labels each hand OPEN or FIST and gets the palm's 3D position from the depth |
+| Palm filter | workstation | Smooths the right palm position and drops one-frame depth jumps |
+| Motion mapper | workstation | Turns the right palm's change since the gesture began into a grasp-point translation (OPEN) or rotation (FIST) |
+| Publisher | workstation | Sends `right_target` and `left_target` to segbot |
+| Target inbox | segbot | Keeps only fresh, well-formed targets; forgets them 200 ms after the last one |
+| Arm servo | segbot | Every 20 ms, moves the grasp point a small, speed-limited step toward the target |
+| Gripper command | segbot | Opens or closes the Hand-E when the left hand changes |
+| MoveIt | segbot | Holds the UR5e model. Answers: where is the flange for these joint angles, and do they collide |
+| UR driver + UR5e arm | segbot (Ethernet to the arm) | Runs the joint trajectories and reports the joint angles |
+| Robotiq driver + Hand-E | segbot (USB serial to the gripper) | Opens and closes the gripper |
 
 | Your hand | Robot |
 | --- | --- |
@@ -94,17 +105,7 @@ flowchart LR
 
 ## 4. Workstation: teleop sender
 
-```mermaid
-flowchart LR
-    Camera["Camera"] --> Tracker["Hand tracker<br/>(MediaPipe)"]
-    Tracker -->|"left hand: OPEN / FIST"| Out["Publisher"]
-    Tracker -->|"right palm XYZ"| Filter["Palm filter"]
-    Filter --> Mapper["Motion mapper"]
-    Mapper -->|"translation, rotation"| Out
-    Out -->|"left_target, right_target"| SB[["segbot"]]
-```
-
-Every camera frame (up to 60 Hz):
+The left half of the section 1 diagram. Every camera frame (up to 60 Hz):
 
 1. **Capture.** 640×480 color and depth; depth aligned to color, in meters.
 2. **Detect.** MediaPipe returns each hand's label (Left/Right) and landmarks.
@@ -128,18 +129,7 @@ Every camera frame (up to 60 Hz):
 
 ## 5. segbot: teleop receiver
 
-```mermaid
-flowchart LR
-    WS[["workstation"]] -->|"right_target, left_target"| Inbox["Target inbox"]
-    Inbox -->|"latest right target"| Servo["Arm servo, every 20 ms"]
-    Inbox -->|"latest left target"| Grip["Gripper command"]
-    UR["UR driver"] -->|"desired joint angles"| Servo
-    Servo <-->|"joint angles → tool0 pose;<br/>collision?"| MoveIt["MoveIt"]
-    Servo -->|"two-point joint trajectory"| UR
-    Grip -->|"open / close"| RQ["Robotiq driver"]
-    classDef lib fill:#f3f4f6,stroke:#6b7280,color:#000
-    class UR,MoveIt,RQ lib
-```
+The right half of the section 1 diagram.
 
 ### Target inbox
 
