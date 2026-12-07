@@ -67,17 +67,18 @@ flowchart LR
     A["Camera frame"] -->|"palm at x = 0.03 m"| B["Motion mapper"]
     B -->|"right_target<br/>translation [-0.03, 0, 0]"| C["Target inbox"]
     C -->|"accepted"| D["Arm servo"]
-    D -->|"every 20 ms:<br/>joint trajectory"| E["UR driver"]
+    D -->|"every 20 ms:<br/>joint trajectory"| E["UR driver + UR5e arm"]
 ```
 
-1. **Camera → hand tracker** (workstation). Right hand, open, palm 0.03 m right of where the
-   gesture began:
+1. **Camera → hand tracker** (workstation). Palm position in camera coordinates, meters. When
+   the gesture began: `[0.00, 0.00, 0.50]` (the workstation's anchor). Now:
    `{"hand_label": "Right", "hand_shape": "OPEN", "camera_position_meters": [0.03, 0.00, 0.50]}`
-2. **Motion mapper.** Right in the camera is −X for the robot:
+2. **Motion mapper.** Palm change = `[0.03, 0, 0]`. Right in the camera is −X for the robot:
    `{"stamp": 1764950000123456789, "mode": "OPEN", "translation": [-0.03, 0, 0], "rotation": [0, 0, 0, 1]}`
 3. **Target inbox** (segbot). Well formed, newer than the last one, 12 ms old → accepted.
-4. **Arm servo.** When the gesture began the grasp point was at `[0.40, -0.10, 0.90]` (the
-   anchor). Target = anchor + translation = `[0.37, -0.10, 0.90]`. Every 20 ms it measures
+4. **Arm servo.** segbot's anchor, stored on the first target of the gesture: grasp point at
+   `[0.40, -0.10, 0.90]` in `base_footprint`, translation `[0, 0, 0]`. Target = anchor grasp
+   point + (`[-0.03, 0, 0]` − `[0, 0, 0]`) = `[0.37, -0.10, 0.90]`. Every 20 ms it measures
    where the grasp point is and sends a short joint trajectory toward the target:
 
    | Time | Distance left | Grasp-point speed |
@@ -162,7 +163,8 @@ target. Without `--enable-*` options, accepted targets are only printed as `PREV
    0.25 s. The next cycle replaces it after 20 ms, so the rest point is reached only if commands
    stop.
 
-**Ramp to rest** is a one-point trajectory: velocity zero at 0.15 s.
+**Ramp to rest** is a one-point trajectory: velocity zero at 0.15 s. It also clears the anchor,
+so the next target starts a new gesture from wherever the arm stopped.
 
 ### Gripper
 
@@ -232,7 +234,7 @@ clocks disagree, and the target is discarded.
 | Right targets stop for 200 ms | Arm ramps to rest within 0.15 s; anchor cleared |
 | Right shape changes | Arm ramps to rest, then takes a new anchor |
 | Next pose collides or breaks a joint limit | Arm ramps to rest |
-| Controller state older than 200 ms, or a MoveIt service fails | Arm ramps to rest; servo retries |
+| Controller state older than 200 ms, a MoveIt service fails, or our UR5e model disagrees with MoveIt's by more than 3° | Arm ramps to rest; servo retries next cycle |
 | segbot program, workstation or network stops | The last command ends at rest within 0.25 s |
 | Left targets stop for 200 ms | Request forgotten; gripper stays where it is |
 | Speed limits above 0.25 m/s, 90 deg/s or 2 rad/s | segbot program refuses to start |
@@ -248,7 +250,7 @@ Underneath, the UR control box keeps its own safety limits and protective stop.
 | Flange | The round mounting plate at the end of the arm's last joint. The gripper is bolted to it |
 | `tool0` | The coordinate frame on the flange. Its z axis points out toward the fingers |
 | Grasp point | The point 0.15 m along `tool0` z, roughly between the fingertips |
-| Anchor | The start of a gesture. The workstation stores the palm position; segbot stores the grasp-point pose |
+| Anchor | The start of a gesture. The workstation stores the palm position; segbot stores the grasp-point pose and that first target |
 | FK, forward kinematics | Joint angles → where the flange is |
 | IK, inverse kinematics | Where the flange should be → joint angles |
 | Jacobian | Converts joint velocities into flange velocity. Inverted, it turns a wanted velocity into joint velocities |
