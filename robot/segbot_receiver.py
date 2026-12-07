@@ -6,9 +6,8 @@ Without --enable-* flags nothing moves: accepted targets are only printed.
     python -Bu segbot_receiver.py                                            # preview
     python -Bu segbot_receiver.py --enable-open --max-speed 0.05             # first motion test
     python -Bu segbot_receiver.py --enable-open --enable-fist --enable-gripper
-    python -Bu segbot_receiver.py --arm moveit_servo ...   # needs moveit_servo.launch running
 
-Copy all files in this folder to segbot. The workstation runs vision_teleop.real_robot.
+Copy all .py files in this folder to segbot. The workstation runs vision_teleop.real_robot.
 """
 from __future__ import print_function
 
@@ -63,8 +62,6 @@ def parse_arguments():
     add("--enable-open", action="store_true", help="Right OPEN moves the grasp point")
     add("--enable-fist", action="store_true", help="Right FIST rotates about the grasp point")
     add("--enable-gripper", action="store_true", help="Left hand opens and closes the Hand-E")
-    add("--arm", choices=("custom", "moveit_servo"), default="custom",
-        help="Arm servo: custom (default) or moveit_servo (needs moveit_servo.launch)")
     add("--grasp-offset", nargs=3, type=float, default=[0, 0, 0.15], metavar=("X", "Y", "Z"),
         help="Grasp point in tool0 coordinates, m (default: 0 0 0.15)")
     add("--max-speed", type=float, default=0.10, help="Grasp-point speed, m/s (default: 0.10)")
@@ -115,11 +112,7 @@ def main():
                            max_accel=args.max_accel,
                            max_angular_accel=numpy.deg2rad(args.max_angular_accel),
                            max_joint_speed=args.max_joint_speed)
-        if args.arm == "moveit_servo":
-            from moveit_servo_arm import MoveItServoArm
-            arm = MoveItServoArm(modes, servo, args.rate)
-        else:
-            arm = ArmServo(group, modes, servo, args.rate)
+        arm = ArmServo(group, modes, servo, args.rate)
     gripper = HandEGripper(args.gripper_speed, args.gripper_force) if args.enable_gripper else None
 
     def on_accept(side, target):
@@ -142,7 +135,7 @@ def main():
     for side in ("right", "left"):
         rospy.Subscriber(TOPICS + side + "_target", String, inbox.receive, callback_args=side,
                          queue_size=1, tcp_nodelay=True)
-    print("Arm modes:", sorted(modes) or "preview only", "| arm servo:", args.arm, "| gripper:",
+    print("Arm modes:", sorted(modes) or "preview only", "| gripper:",
           "on" if gripper else "preview only", "| grasp offset:", args.grasp_offset)
     rospy.spin()
 
